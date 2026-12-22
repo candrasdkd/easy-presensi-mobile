@@ -391,7 +391,7 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
         if (!didPop) _cobaKeluar();
       },
       child: _idle
-          ? _LayarIdle(
+          ? LayarIdleScan(
               tanggal: formatTanggalTeks(widget.sesi.tanggal),
               hadir: hadir,
               total: total,
@@ -477,8 +477,10 @@ class _KartuHasil extends StatelessWidget {
 
 /// Layar saat kamera istirahat: jam, jumlah hadir, dan tombol besar.
 /// Seluruh layar bisa diketuk.
-class _LayarIdle extends StatefulWidget {
-  const _LayarIdle({
+@visibleForTesting
+class LayarIdleScan extends StatefulWidget {
+  const LayarIdleScan({
+    super.key,
     required this.tanggal,
     required this.hadir,
     required this.total,
@@ -491,25 +493,36 @@ class _LayarIdle extends StatefulWidget {
   final VoidCallback onTap;
 
   @override
-  State<_LayarIdle> createState() => _LayarIdleState();
+  State<LayarIdleScan> createState() => _LayarIdleScanState();
 }
 
-class _LayarIdleState extends State<_LayarIdle>
+class _LayarIdleScanState extends State<LayarIdleScan>
     with SingleTickerProviderStateMixin {
+  /// Layar ini bisa tampil berjam-jam selama pengajian, jadi tidak boleh
+  /// menggambar ulang terus: tombol berdenyut sebentar tiap [_jedaDenyut]
+  /// detik dan jam digambar ulang hanya saat menitnya berganti.
+  static const _jedaDenyut = 8;
   late final _denyut = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1400),
-  )..repeat(reverse: true);
+    duration: const Duration(milliseconds: 600),
+  );
   late final Timer _detik;
   DateTime _sekarang = DateTime.now();
 
   @override
   void initState() {
     super.initState();
-    _detik = Timer.periodic(
-      const Duration(seconds: 1),
-      (_) => setState(() => _sekarang = DateTime.now()),
-    );
+    _detik = Timer.periodic(const Duration(seconds: 1), (t) {
+      final kini = DateTime.now();
+      if (kini.minute != _sekarang.minute || kini.hour != _sekarang.hour) {
+        setState(() => _sekarang = kini);
+      }
+      if (t.tick % _jedaDenyut == 0) {
+        _denyut.forward(from: 0).then((_) {
+          if (mounted) _denyut.reverse();
+        });
+      }
+    });
   }
 
   @override
@@ -526,6 +539,8 @@ class _LayarIdleState extends State<_LayarIdle>
     const putih = Colors.white;
     return Scaffold(
       backgroundColor: const Color(0xFF0B1F17),
+      // Keyboard PIN (dialog keluar) tidak boleh menyempitkan layar ini.
+      resizeToAvoidBottomInset: false,
       body: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: widget.onTap,
@@ -567,34 +582,36 @@ class _LayarIdleState extends State<_LayarIdle>
                 const SizedBox(height: 12),
                 const BarisSinkronGelap(),
                 const Spacer(),
-                ScaleTransition(
-                  scale: Tween(begin: 0.96, end: 1.04).animate(
-                    CurvedAnimation(parent: _denyut, curve: Curves.easeInOut),
-                  ),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: widget.onTap,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: w.primaryContainer,
-                        foregroundColor: w.onPrimaryContainer,
-                        padding: const EdgeInsets.symmetric(vertical: 36),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(32),
-                        ),
-                      ),
-                      child: Column(
-                        children: [
-                          const Icon(Icons.face_retouching_natural, size: 72),
-                          const SizedBox(height: 12),
-                          Text(
-                            'Klik Untuk Absensi',
-                            style: teks.headlineSmall?.copyWith(
-                              color: w.onPrimaryContainer,
-                              fontWeight: FontWeight.w700,
-                            ),
+                RepaintBoundary(
+                  child: ScaleTransition(
+                    scale: Tween(begin: 1.0, end: 1.04).animate(
+                      CurvedAnimation(parent: _denyut, curve: Curves.easeInOut),
+                    ),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: widget.onTap,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: w.primaryContainer,
+                          foregroundColor: w.onPrimaryContainer,
+                          padding: const EdgeInsets.symmetric(vertical: 36),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(32),
                           ),
-                        ],
+                        ),
+                        child: Column(
+                          children: [
+                            const Icon(Icons.face_retouching_natural, size: 72),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Klik Untuk Absensi',
+                              style: teks.headlineSmall?.copyWith(
+                                color: w.onPrimaryContainer,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
