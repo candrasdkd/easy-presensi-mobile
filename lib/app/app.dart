@@ -6,6 +6,7 @@ import '../core/supabase_client.dart';
 import '../features/auth/login_page.dart';
 import '../features/auth/pin_setup_page.dart';
 import '../features/beranda/beranda_page.dart';
+import '../features/versi/versi_ui.dart';
 import 'providers.dart';
 
 class AbsensiApp extends StatelessWidget {
@@ -44,7 +45,9 @@ class _GerbangAplikasi extends ConsumerWidget {
           loading: () => const _Memuat(),
           error: (e, _) => _Galat(pesan: '$e'),
           data: (sudah) => sudah
-              ? const _SinkronOtomatis(child: BerandaPage())
+              ? const _SinkronOtomatis(
+                  child: PengingatUpdate(child: BerandaPage()),
+                )
               : const PinSetupPage(),
         );
       },
