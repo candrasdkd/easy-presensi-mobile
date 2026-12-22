@@ -12,6 +12,11 @@ import '../mode_coba/mode_coba_ui.dart';
 import '../versi/versi_ui.dart';
 
 String pesanGalatSinkron(Object e) {
+  if (e is BentrokUnik) {
+    return 'Ada jamaah yang kode atau ID sensusnya sama dengan jamaah lain '
+        'di server. Coba sinkron lagi sebentar lagi; kalau masih gagal, '
+        'periksa kode jamaah yang baru ditambahkan.';
+  }
   if (e is PostgrestException) {
     if (e.code == '42501') {
       return 'Akun ini belum terdaftar sebagai admin di Supabase. '
@@ -229,6 +234,16 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                           ),
                       ],
                     ),
+                    if (hasil.catatan.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Text('Perlu diperhatikan', style: teks.labelLarge),
+                      const SizedBox(height: 4),
+                      for (final c in hasil.catatan)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text('• $c'),
+                        ),
+                    ],
                   ],
                 ),
               ),

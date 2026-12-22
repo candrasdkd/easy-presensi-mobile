@@ -11,6 +11,10 @@ abstract final class KunciPengaturan {
   static const idHp = 'id_hp';
   static const pinSalt = 'pin_salt';
   static const pinHash = 'pin_hash';
+
+  /// Jumlah PIN salah berturut-turut, dan sampai kapan PIN dikunci (ms epoch).
+  static const pinSalah = 'pin_salah';
+  static const pinKunciSampai = 'pin_kunci_sampai';
   static const lastSyncAt = 'last_sync_at';
   static const ambangSkor = 'ambang_skor';
   static const selisihSkor = 'selisih_skor';

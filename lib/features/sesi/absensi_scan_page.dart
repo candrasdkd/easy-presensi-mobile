@@ -227,14 +227,38 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     return true;
   }
 
+  /// Dipanggil controller tanpa ditunggu, dan controller berhenti sampai
+  /// [FaceScanController.lanjut]. Apa pun yang terjadi kamera harus lanjut;
+  /// kalau tidak, scan berhenti diam-diam.
   Future<void> _saatSidik(SidikWajah sidik) async {
+    try {
+      await _prosesSidik(sidik);
+    } catch (e, st) {
+      debugPrint('Gagal memproses hasil scan: $e\n$st');
+      _gabung.reset();
+      if (mounted) {
+        HapticFeedback.heavyImpact();
+        setState(() {
+          _hasil = const _Hasil(
+            _JenisHasil.tidakDikenal,
+            'Gagal mencatat',
+            'Coba lagi, atau minta absen manual ke pengurus',
+          );
+          _waktuHasil = DateTime.now();
+          _arahan = 'Coba lagi';
+          _status = StatusBingkai.gagal;
+        });
+      }
+    } finally {
+      if (mounted) _kamera.lanjut();
+    }
+  }
+
+  Future<void> _prosesSidik(SidikWajah sidik) async {
     _aktifTerakhir = DateTime.now();
     final gabungan = _gabung.tambah(sidik.embedding, _sampel);
-    if (gabungan == null) {
-      // Belum yakin dari frame ini: ambil frame berikutnya.
-      _kamera.lanjut();
-      return;
-    }
+    // Belum yakin dari frame ini: ambil frame berikutnya.
+    if (gabungan == null) return;
     final (cocok, sidikTerpakai) = gabungan;
     _Hasil hasil;
     switch (cocok.status) {
@@ -295,7 +319,6 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     if (hasil.jenis == _JenisHasil.ragu) {
       _waktuHasil = DateTime.now().subtract(_tampilMaksimal - _tampilMinimal);
     }
-    _kamera.lanjut();
   }
 
   /// Simpan sidik scan yang sangat yakin sebagai sampel otomatis, lalu

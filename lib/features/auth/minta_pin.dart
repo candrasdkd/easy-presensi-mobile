@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -32,19 +34,43 @@ class _DialogPinState extends ConsumerState<_DialogPin> {
   final _pin = TextEditingController();
   String? _galat;
   bool _memeriksa = false;
+  DateTime? _kunciSampai;
+  Timer? _detik;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.read(pinServiceProvider).terkunciSampai().then((s) {
+      if (s != null && mounted) setState(() => _kunci(s));
+    });
+  }
 
   @override
   void dispose() {
     _pin.dispose();
+    _detik?.cancel();
     super.dispose();
   }
 
+  bool get _terkunci =>
+      _kunciSampai != null && DateTime.now().isBefore(_kunciSampai!);
+
+  void _kunci(DateTime sampai) {
+    _kunciSampai = sampai;
+    _galat = null;
+    _detik?.cancel();
+    _detik = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!_terkunci) t.cancel();
+      if (mounted) setState(() {});
+    });
+  }
+
   Future<void> _periksa(String pin) async {
-    if (_memeriksa || !formatPinValid(pin)) return;
+    if (_memeriksa || _terkunci || !formatPinValid(pin)) return;
     setState(() => _memeriksa = true);
-    final ok = await ref.read(pinServiceProvider).cocok(pin);
+    final hasil = await ref.read(pinServiceProvider).periksa(pin);
     if (!mounted) return;
-    if (ok) {
+    if (hasil is PinBenar) {
       Navigator.pop(context, true);
       return;
     }
@@ -52,7 +78,14 @@ class _DialogPinState extends ConsumerState<_DialogPin> {
     _pin.clear();
     setState(() {
       _memeriksa = false;
-      _galat = 'PIN salah';
+      switch (hasil) {
+        case PinTerkunci(:final sampai):
+          _kunci(sampai);
+        case PinSalah(:final sisa):
+          _galat = 'PIN salah ($sisa kesempatan lagi)';
+        case PinBenar():
+          break;
+      }
     });
   }
 
@@ -72,7 +105,7 @@ class _DialogPinState extends ConsumerState<_DialogPin> {
             controller: _pin,
             autofocus: true,
             obscureText: true,
-            enabled: !_memeriksa,
+            enabled: !_memeriksa && !_terkunci,
             keyboardType: TextInputType.number,
             maxLength: panjangPin,
             textAlign: TextAlign.center,
@@ -84,7 +117,11 @@ class _DialogPinState extends ConsumerState<_DialogPin> {
             decoration: InputDecoration(
               labelText: 'PIN admin',
               counterText: '',
-              errorText: _galat,
+              errorText: _terkunci
+                  ? 'Terlalu banyak salah. Coba lagi dalam '
+                        '${_kunciSampai!.difference(DateTime.now()).inSeconds + 1} detik'
+                  : _galat,
+              errorMaxLines: 2,
               border: const OutlineInputBorder(),
             ),
           ),
