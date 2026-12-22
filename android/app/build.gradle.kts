@@ -54,6 +54,13 @@ android {
             applicationIdSuffix = ".dev"
             manifestPlaceholders["labelApp"] = "Absensi (dev)"
         }
+        // Build profile (performa mendekati rilis) juga terpasang sebagai app
+        // dev, supaya beban CPU/baterai bisa diukur tanpa menimpa versi Play
+        // Store.
+        getByName("profile") {
+            applicationIdSuffix = ".dev"
+            manifestPlaceholders["labelApp"] = "Absensi (dev)"
+        }
         release {
             signingConfig = if (kunciRilis.isNotEmpty()) {
                 signingConfigs.getByName("rilis")
