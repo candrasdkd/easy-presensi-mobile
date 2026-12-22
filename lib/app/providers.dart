@@ -1,3 +1,4 @@
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -6,6 +7,9 @@ import '../core/db/app_database.dart';
 import '../core/easysabil/layanan_easysabil.dart';
 import '../core/peran.dart';
 import '../core/security/pin.dart';
+import '../core/sinkron/layanan_sinkron.dart';
+import '../core/sinkron/server_sinkron.dart';
+import '../core/sinkron/sinkron.dart';
 import '../core/supabase_client.dart';
 import '../core/versi/versi.dart';
 
@@ -128,3 +132,45 @@ final layananEasySabilProvider = Provider<LayananEasySabil>(
 final emailEasySabilProvider = StreamProvider<String?>(
   (ref) => ref.watch(layananEasySabilProvider).pantauEmail(),
 );
+
+/// Sinkron otomatis + tombol Sinkron. Dimulai oleh gerbang aplikasi setelah
+/// login (lihat `app.dart`).
+final layananSinkronProvider = Provider<LayananSinkron>((ref) {
+  final db = ref.watch(databaseProvider);
+  final layanan = LayananSinkron(
+    jalankan: (kabar) async {
+      final hasil = await MesinSinkron(
+        db,
+        SupabaseServerSinkron(supabase),
+      ).jalankan(kabar: kabar);
+      await ref.read(layananVersiProvider).perbarui();
+      return hasil;
+    },
+    boleh: () async {
+      if (!SupabaseConfig.siap || supabase.auth.currentSession == null) {
+        return false;
+      }
+      if (await ref.read(layananPeranProvider).modeCoba()) return false;
+      final versi = await ref.read(layananVersiProvider).tersimpan();
+      return !(versi?.wajibUpdate() ?? false);
+    },
+    jaringan: _pantauJaringan(),
+    belumTerkirim: db.pantauBelumUpload(),
+  );
+  ref.onDispose(layanan.tutup);
+  return layanan;
+});
+
+/// Ada jaringan (Wi-Fi / data seluler / kabel) atau tidak.
+Stream<bool> _pantauJaringan() async* {
+  final c = Connectivity();
+  bool ada(List<ConnectivityResult> r) => !r.contains(ConnectivityResult.none);
+  yield ada(await c.checkConnectivity());
+  yield* c.onConnectivityChanged.map(ada);
+}
+
+final statusSinkronProvider = StreamProvider<StatusSinkron>((ref) async* {
+  final layanan = ref.watch(layananSinkronProvider);
+  yield layanan.status;
+  yield* layanan.pantau;
+});

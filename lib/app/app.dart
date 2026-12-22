@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../core/sinkron/layanan_sinkron.dart';
 import '../core/supabase_client.dart';
 import '../features/auth/login_page.dart';
 import '../features/auth/pin_setup_page.dart';
@@ -42,11 +43,48 @@ class _GerbangAplikasi extends ConsumerWidget {
         return pin.when(
           loading: () => const _Memuat(),
           error: (e, _) => _Galat(pesan: '$e'),
-          data: (sudah) => sudah ? const BerandaPage() : const PinSetupPage(),
+          data: (sudah) => sudah
+              ? const _SinkronOtomatis(child: BerandaPage())
+              : const PinSetupPage(),
         );
       },
     );
   }
+}
+
+/// Sinkron otomatis jalan selama sudah login dan app tampil di layar.
+/// Berhenti saat keluar akun (widget ini dibuang) dan saat app ke latar.
+class _SinkronOtomatis extends ConsumerStatefulWidget {
+  const _SinkronOtomatis({required this.child});
+  final Widget child;
+
+  @override
+  ConsumerState<_SinkronOtomatis> createState() => _SinkronOtomatisState();
+}
+
+class _SinkronOtomatisState extends ConsumerState<_SinkronOtomatis> {
+  late final LayananSinkron _layanan;
+  late final AppLifecycleListener _siklus;
+
+  @override
+  void initState() {
+    super.initState();
+    _layanan = ref.read(layananSinkronProvider)..mulai();
+    _siklus = AppLifecycleListener(
+      onHide: _layanan.keLatar,
+      onShow: _layanan.kembali,
+    );
+  }
+
+  @override
+  void dispose() {
+    _siklus.dispose();
+    _layanan.berhenti();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _Memuat extends StatelessWidget {

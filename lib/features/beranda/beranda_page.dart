@@ -11,6 +11,7 @@ import '../jamaah/jamaah_page.dart';
 import '../laporan/laporan_page.dart';
 import '../pengaturan/pengaturan_page.dart';
 import '../sesi/sesi_page.dart';
+import '../sinkron/penanda_sinkron.dart';
 import '../sinkron/sinkron_page.dart';
 import '../mode_coba/mode_coba_ui.dart';
 import '../versi/versi_ui.dart';
@@ -182,6 +183,8 @@ class _Header extends StatelessWidget {
             ],
           ),
         ),
+        const ChipSinkron(),
+        const SizedBox(width: 8),
         PopupMenuButton<String>(
           tooltip: 'Akun',
           onSelected: (v) async {
@@ -456,7 +459,7 @@ class _PilStatusState extends State<_PilStatus>
 
 // ---------------------------------------------------------------- Sinkron
 
-class _KartuSinkron extends StatelessWidget {
+class _KartuSinkron extends ConsumerWidget {
   const _KartuSinkron({
     required this.r,
     required this.modeCoba,
@@ -467,7 +470,7 @@ class _KartuSinkron extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final teks = Theme.of(context).textTheme;
     final w = Theme.of(context).colorScheme;
     if (modeCoba) {
@@ -500,16 +503,28 @@ class _KartuSinkron extends StatelessWidget {
         ),
       );
     }
+    final p = ref.watch(penandaSinkronProvider);
+    final catatan = ref.watch(statusSinkronProvider).value?.catatan ?? [];
+    final jenis = p?.jenis ?? JenisPenanda.online;
     final aman = r.belumUpload == 0;
     final warna = aman ? const Color(0xFF059669) : const Color(0xFFD97706);
+    final ikon = switch (jenis) {
+      JenisPenanda.menyinkron => Icons.sync_rounded,
+      _ when aman => Icons.cloud_done_rounded,
+      JenisPenanda.offline ||
+      JenisPenanda.tanpaInternet => Icons.cloud_off_rounded,
+      _ => Icons.cloud_upload_rounded,
+    };
+    final keterangan = catatan.isNotEmpty
+        ? '${catatan.length} hal perlu diperhatikan · ketuk untuk lihat'
+        : p == null || jenis == JenisPenanda.online
+        ? 'Otomatis · terakhir ${formatRelatif(r.sinkronTerakhir)}'
+        : '${p.label} · ${p.keterangan}';
     return _Kartu(
       onTap: onTap,
       child: Row(
         children: [
-          _IkonBulat(
-            aman ? Icons.cloud_done_rounded : Icons.cloud_upload_rounded,
-            warna,
-          ),
+          _IkonBulat(ikon, warna),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
@@ -523,13 +538,19 @@ class _KartuSinkron extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  'Sinkron terakhir ${_relatif(r.sinkronTerakhir)}',
-                  style: teks.bodySmall?.copyWith(color: w.onSurfaceVariant),
+                  keterangan,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: teks.bodySmall?.copyWith(
+                    color: catatan.isNotEmpty
+                        ? const Color(0xFFB45309)
+                        : w.onSurfaceVariant,
+                  ),
                 ),
               ],
             ),
           ),
-          if (aman)
+          if (aman || jenis == JenisPenanda.menyinkron)
             Icon(Icons.chevron_right, color: w.outline)
           else
             FilledButton.tonal(
@@ -543,17 +564,6 @@ class _KartuSinkron extends StatelessWidget {
       ),
     );
   }
-}
-
-String _relatif(DateTime? t) {
-  if (t == null) return 'belum pernah';
-  final d = DateTime.now().difference(t.toLocal());
-  if (d.inMinutes < 1) return 'baru saja';
-  if (d.inMinutes < 60) return '${d.inMinutes} menit lalu';
-  if (d.inHours < 24) return '${d.inHours} jam lalu';
-  if (d.inDays < 7) return '${d.inDays} hari lalu';
-  final l = t.toLocal();
-  return '${l.day}/${l.month}/${l.year}';
 }
 
 // ---------------------------------------------------------------- Offline
@@ -618,7 +628,7 @@ class _KartuOfflineState extends State<_KartuOffline> {
           false,
           'Sinkron hari ini',
           baru
-              ? 'Data terbaru sudah masuk (${_relatif(terakhir)})'
+              ? 'Data terbaru sudah masuk (${formatRelatif(terakhir)})'
               : 'Sinkron sebelum berangkat supaya wajah yang baru didaftarkan ikut',
         ),
       (
@@ -627,7 +637,7 @@ class _KartuOfflineState extends State<_KartuOffline> {
         'Absen tanpa internet',
         modeCoba
             ? 'Semua tersimpan di HP ini'
-            : 'Tersimpan di HP dan terupload saat sinkron berikutnya',
+            : 'Tersimpan di HP dan terkirim otomatis saat ada internet',
       ),
     ];
 

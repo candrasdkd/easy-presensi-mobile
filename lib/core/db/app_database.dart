@@ -193,15 +193,19 @@ class AppDatabase extends _$AppDatabase {
   });
 
   /// Jumlah baris di semua tabel yang belum terkirim ke server.
-  Future<int> jumlahBelumUpload() async {
-    final r = await customSelect(
-      'SELECT '
-      '(SELECT COUNT(*) FROM jamaah WHERE status_upload = 0) + '
-      '(SELECT COUNT(*) FROM wajah WHERE status_upload = 0) + '
-      '(SELECT COUNT(*) FROM sesi WHERE status_upload = 0) + '
-      '(SELECT COUNT(*) FROM absensi WHERE status_upload = 0) AS n',
-      readsFrom: {jamaah, wajah, sesi, absensi},
-    ).getSingle();
-    return r.read<int>('n');
-  }
+  Future<int> jumlahBelumUpload() =>
+      _belumUpload().getSingle().then((r) => r.read<int>('n'));
+
+  /// Seperti [jumlahBelumUpload], diperbarui setiap kali datanya berubah.
+  Stream<int> pantauBelumUpload() =>
+      _belumUpload().watchSingle().map((r) => r.read<int>('n')).distinct();
+
+  Selectable<QueryRow> _belumUpload() => customSelect(
+    'SELECT '
+    '(SELECT COUNT(*) FROM jamaah WHERE status_upload = 0) + '
+    '(SELECT COUNT(*) FROM wajah WHERE status_upload = 0) + '
+    '(SELECT COUNT(*) FROM sesi WHERE status_upload = 0) + '
+    '(SELECT COUNT(*) FROM absensi WHERE status_upload = 0) AS n',
+    readsFrom: {jamaah, wajah, sesi, absensi},
+  );
 }

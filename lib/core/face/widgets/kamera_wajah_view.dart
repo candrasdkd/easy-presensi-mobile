@@ -202,11 +202,15 @@ class ArahanAtas extends StatelessWidget {
     required this.judul,
     required this.arahan,
     this.subjudul,
+    this.kanan,
   });
 
   final String judul;
   final String arahan;
   final String? subjudul;
+
+  /// Di kanan judul, selebar 48 (mis. penanda online/offline).
+  final Widget? kanan;
 
   @override
   Widget build(BuildContext context) {
@@ -231,7 +235,7 @@ class ArahanAtas extends StatelessWidget {
                   style: teks.titleMedium?.copyWith(color: Colors.white),
                 ),
               ),
-              const SizedBox(width: 48),
+              SizedBox(width: 48, child: kanan),
             ],
           ),
           const SizedBox(height: 16),
