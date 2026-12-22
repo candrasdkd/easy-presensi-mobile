@@ -144,7 +144,12 @@ class MesinSinkron {
     return total;
   }
 
-  /// True kalau baris disimpan/diubah di HP.
+  /// True kalau isi baris di HP berubah (baris baru atau isinya beda).
+  ///
+  /// Baris yang sama persis tidak ditulis ulang: unduhan selalu mengulang
+  /// [_tumpang] terakhir. Baris yang hanya beda `updated_at` (mis. data HP
+  /// ini yang baru terkirim lalu kembali dengan jam server) disimpan tapi
+  /// tidak dihitung diterima.
   Future<bool> _simpanDariServer(String tabel, Map<String, dynamic> b) async {
     switch (tabel) {
       case 'jamaah':
@@ -168,6 +173,8 @@ class MesinSinkron {
           updatedAt: _waktu(b['updated_at'])!,
           statusUpload: const Value(1),
         );
+        final baru = lokal?.copyWithCompanion(data);
+        if (lokal != null && _sama(lokal, baru!)) return false;
         try {
           await db.into(db.jamaah).insertOnConflictUpdate(data);
         } on Exception {
@@ -184,7 +191,7 @@ class MesinSinkron {
                 ),
               );
         }
-        return true;
+        return _berubah(lokal, baru);
 
       case 'wajah':
         final id = b['id'] as String;
@@ -194,29 +201,26 @@ class MesinSinkron {
         if (lokal != null && lokal.statusUpload == 0) return false;
         final deleted = b['deleted'] as bool? ?? false;
         final angka = (b['embedding'] as List?) ?? const [];
-        await db
-            .into(db.wajah)
-            .insertOnConflictUpdate(
-              WajahCompanion.insert(
-                id: id,
-                idJamaah: b['id_jamaah'] as String,
-                embedding: deleted || angka.isEmpty
-                    ? Uint8List(0)
-                    : embeddingKeBytes(
-                        Float32List.fromList([
-                          for (final x in angka) (x as num).toDouble(),
-                        ]),
-                      ),
-                versiModel: b['versi_model'] as String,
-                sumber: Value(
-                  b['sumber'] == 'otomatis' ? 'otomatis' : 'daftar',
+        final data = WajahCompanion.insert(
+          id: id,
+          idJamaah: b['id_jamaah'] as String,
+          embedding: deleted || angka.isEmpty
+              ? Uint8List(0)
+              : embeddingKeBytes(
+                  Float32List.fromList([
+                    for (final x in angka) (x as num).toDouble(),
+                  ]),
                 ),
-                deleted: Value(deleted),
-                updatedAt: _waktu(b['updated_at'])!,
-                statusUpload: const Value(1),
-              ),
-            );
-        return true;
+          versiModel: b['versi_model'] as String,
+          sumber: Value(b['sumber'] == 'otomatis' ? 'otomatis' : 'daftar'),
+          deleted: Value(deleted),
+          updatedAt: _waktu(b['updated_at'])!,
+          statusUpload: const Value(1),
+        );
+        final baru = lokal?.copyWithCompanion(data);
+        if (lokal != null && _sama(lokal, baru!)) return false;
+        await db.into(db.wajah).insertOnConflictUpdate(data);
+        return _berubah(lokal, baru);
 
       case 'sesi':
         final id = b['id'] as String;
@@ -225,40 +229,46 @@ class MesinSinkron {
         )..where((t) => t.id.equals(id))).getSingleOrNull();
         if (lokal != null && lokal.statusUpload == 0) return false;
         final tutup = _waktu(b['jam_tutup']);
-        await db
-            .into(db.sesi)
-            .insertOnConflictUpdate(
-              SesiCompanion.insert(
-                id: id,
-                tanggal: b['tanggal'] as String,
-                jamBuka: _waktu(b['jam_buka'])!,
-                jamTutup: Value(tutup),
-                dibukaOleh: Value(b['dibuka_oleh'] as String?),
-                idHp: b['id_hp'] as String,
-                status: Value(tutup == null ? 'buka' : 'tutup'),
-                ditutupOtomatis: Value(b['ditutup_otomatis'] as bool? ?? false),
-                statusUpload: const Value(1),
-              ),
-            );
-        return true;
+        final data = SesiCompanion.insert(
+          id: id,
+          tanggal: b['tanggal'] as String,
+          jamBuka: _waktu(b['jam_buka'])!,
+          jamTutup: Value(tutup),
+          dibukaOleh: Value(b['dibuka_oleh'] as String?),
+          idHp: b['id_hp'] as String,
+          status: Value(tutup == null ? 'buka' : 'tutup'),
+          ditutupOtomatis: Value(b['ditutup_otomatis'] as bool? ?? false),
+          statusUpload: const Value(1),
+        );
+        final baru = lokal?.copyWithCompanion(data);
+        if (lokal != null && _sama(lokal, baru!)) return false;
+        await db.into(db.sesi).insertOnConflictUpdate(data);
+        return _berubah(lokal, baru);
 
       case 'absensi':
         // Catatan di server selalu menang: dialah yang pertama tercatat.
-        await db
-            .into(db.absensi)
-            .insertOnConflictUpdate(
-              AbsensiCompanion.insert(
-                idJamaah: b['id_jamaah'] as String,
-                tanggal: b['tanggal'] as String,
-                idSesi: b['id_sesi'] as String,
-                jamMasuk: _waktu(b['jam_masuk'])!,
-                cara: b['cara'] as String,
-                skor: Value((b['skor'] as num?)?.toDouble()),
-                idHp: b['id_hp'] as String,
-                statusUpload: const Value(1),
-              ),
-            );
-        return true;
+        final idJamaah = b['id_jamaah'] as String;
+        final tanggal = b['tanggal'] as String;
+        final lokal =
+            await (db.select(db.absensi)..where(
+                  (t) =>
+                      t.idJamaah.equals(idJamaah) & t.tanggal.equals(tanggal),
+                ))
+                .getSingleOrNull();
+        final data = AbsensiCompanion.insert(
+          idJamaah: idJamaah,
+          tanggal: tanggal,
+          idSesi: b['id_sesi'] as String,
+          jamMasuk: _waktu(b['jam_masuk'])!,
+          cara: b['cara'] as String,
+          skor: Value((b['skor'] as num?)?.toDouble()),
+          idHp: b['id_hp'] as String,
+          statusUpload: const Value(1),
+        );
+        final baru = lokal?.copyWithCompanion(data);
+        if (lokal != null && _sama(lokal, baru!)) return false;
+        await db.into(db.absensi).insertOnConflictUpdate(data);
+        return _berubah(lokal, baru);
     }
     return false;
   }
@@ -630,6 +640,34 @@ class MesinSinkron {
     return semua.length;
   }
 }
+
+/// Isi dua baris sama, tidak termasuk kolom [abaikan]. Lewat `toJson`
+/// supaya waktu dibandingkan per milidetik, apa pun zona waktunya.
+bool _sama(DataClass a, DataClass b, {Set<String> abaikan = const {}}) {
+  final x = a.toJson();
+  final y = b.toJson();
+  if (x.length != y.length) return false;
+  for (final e in x.entries) {
+    if (abaikan.contains(e.key)) continue;
+    final v = e.value;
+    final w = y[e.key];
+    if (v is List && w is List) {
+      if (v.length != w.length) return false;
+      for (var i = 0; i < v.length; i++) {
+        if (v[i] != w[i]) return false;
+      }
+    } else if (v != w) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// Baris baru, atau isinya berubah. Beda jam server (`updatedAt`) atau
+/// tanda terkirim saja tidak dihitung.
+bool _berubah(DataClass? lokal, DataClass? baru) =>
+    lokal == null ||
+    !_sama(lokal, baru!, abaikan: const {'updatedAt', 'statusUpload'});
 
 DateTime? _waktu(Object? v) =>
     v == null ? null : DateTime.parse(v as String).toUtc();

@@ -382,6 +382,28 @@ void main() {
     );
   });
 
+  test('diterima hanya menghitung data yang benar-benar berubah', () async {
+    final a = await hp1.simpanJamaah(nama: 'Ahmad', setujuBiometrik: true);
+    await hp1.gantiWajah(a, [sidik(1)], versiModel: versi);
+    final s = await hp1.bukaSesi(waktu: DateTime(2026, 12, 20, 19));
+    await hp1.absen(s, a, cara: 'wajah', skor: 0.9);
+    await sinkron(hp1);
+
+    // Data sendiri kembali dengan jam server: bukan data baru.
+    expect((await sinkron(hp1)).totalDiterima, 0);
+
+    final h = await sinkron(hp2);
+    expect(h.diterima, {'jamaah': 1, 'wajah': 1, 'sesi': 1, 'absensi': 1});
+    // Unduhan mengulang beberapa menit terakhir: tidak dihitung lagi.
+    expect((await sinkron(hp2)).totalDiterima, 0);
+
+    await hp1.simpanJamaah(id: a, nama: 'Ahmad Fauzi', setujuBiometrik: true);
+    await sinkron(hp1);
+    final ubah = await sinkron(hp2);
+    expect(ubah.diterima, {'jamaah': 1, 'wajah': 0, 'sesi': 0, 'absensi': 0});
+    expect((await hp2.ambilJamaah(a))!.nama, 'Ahmad Fauzi');
+  });
+
   group('unduh saja (sinkron otomatis)', () {
     Future<HasilSinkron> unduh(AppDatabase db) =>
         MesinSinkron(db, server, ukuranHalaman: 2).jalankan(kirim: false);
