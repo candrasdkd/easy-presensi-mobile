@@ -70,8 +70,19 @@ final _perubahanDataProvider = StreamProvider<void>((ref) {
   );
 });
 
+/// Waktu sinkron terakhir yang berhasil (tersimpan di HP).
+final sinkronTerakhirProvider = StreamProvider<DateTime?>(
+  (ref) => ref
+      .watch(databaseProvider)
+      .pantauPengaturan(KunciPengaturan.lastSyncAt)
+      .map((v) => v == null ? null : DateTime.tryParse(v)),
+);
+
 final ringkasanBerandaProvider = FutureProvider<RingkasanBeranda>((ref) async {
   ref.watch(_perubahanDataProvider);
+  // Waktu sinkron disimpan setelah data terakhir terkirim, jadi perlu
+  // dipantau sendiri supaya "sinkron terakhir" tidak tertinggal.
+  ref.watch(sinkronTerakhirProvider);
   final db = ref.watch(databaseProvider);
   final sync = await db.bacaPengaturan(KunciPengaturan.lastSyncAt);
   final (total, berwajah) = await db.jumlahJamaahDanWajah();
@@ -133,16 +144,16 @@ final emailEasySabilProvider = StreamProvider<String?>(
   (ref) => ref.watch(layananEasySabilProvider).pantauEmail(),
 );
 
-/// Sinkron otomatis + tombol Sinkron. Dimulai oleh gerbang aplikasi setelah
-/// login (lihat `app.dart`).
+/// Unduh otomatis + tombol Sinkron (unduh & kirim). Dimulai oleh gerbang
+/// aplikasi setelah login (lihat `app.dart`).
 final layananSinkronProvider = Provider<LayananSinkron>((ref) {
   final db = ref.watch(databaseProvider);
   final layanan = LayananSinkron(
-    jalankan: (kabar) async {
+    jalankan: ({required kirim, required kabar}) async {
       final hasil = await MesinSinkron(
         db,
         SupabaseServerSinkron(supabase),
-      ).jalankan(kabar: kabar);
+      ).jalankan(kirim: kirim, kabar: kabar);
       await ref.read(layananVersiProvider).perbarui();
       return hasil;
     },
@@ -155,7 +166,6 @@ final layananSinkronProvider = Provider<LayananSinkron>((ref) {
       return !(versi?.wajibUpdate() ?? false);
     },
     jaringan: _pantauJaringan(),
-    belumTerkirim: db.pantauBelumUpload(),
   );
   ref.onDispose(layanan.tutup);
   return layanan;

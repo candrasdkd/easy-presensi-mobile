@@ -11,6 +11,7 @@ class HasilSinkron {
     required this.diterima,
     required this.terkirim,
     this.catatan = const [],
+    this.kirim = true,
   });
 
   /// Baris dari server yang disimpan/diperbarui di HP ini, per tabel.
@@ -22,6 +23,9 @@ class HasilSinkron {
   /// Hal yang perlu diketahui pengurus, mis. jamaah kembar yang digabung
   /// atau kode yang dikosongkan karena sudah dipakai jamaah lain.
   final List<String> catatan;
+
+  /// False kalau hanya mengunduh (sinkron otomatis): tidak ada yang dikirim.
+  final bool kirim;
 
   int get totalDiterima => diterima.values.fold(0, (a, b) => a + b);
   int get totalTerkirim => terkirim.values.fold(0, (a, b) => a + b);
@@ -41,6 +45,9 @@ class HasilSinkron {
 ///
 /// Aman diulang: kalau terputus di tengah, yang belum selesai dikirim lagi
 /// di sinkron berikutnya.
+///
+/// `jalankan(kirim: false)` hanya melakukan langkah 1 (sinkron otomatis):
+/// data dari HP ini baru terkirim lewat tombol Sinkron.
 class MesinSinkron {
   MesinSinkron(this.db, this.server, {this.ukuranHalaman = 500});
 
@@ -57,7 +64,10 @@ class MesinSinkron {
   /// Jamaah server yang terpaksa disimpan tanpa kode / ID sensus saat unduh.
   final _jamaahTertunda = <JamaahCompanion>[];
 
-  Future<HasilSinkron> jalankan({void Function(String)? kabar}) async {
+  Future<HasilSinkron> jalankan({
+    bool kirim = true,
+    void Function(String)? kabar,
+  }) async {
     _jamaahTertunda.clear();
     final diterima = <String, int>{};
     for (final t in _tabel) {
@@ -65,6 +75,11 @@ class MesinSinkron {
       diterima[t] = await _unduh(t);
     }
     await _pulihkanJamaahTertunda();
+    if (!kirim) {
+      await _unduhUlangJamaahTertunda();
+      await _simpanWaktuSinkron();
+      return HasilSinkron(diterima: diterima, terkirim: const {}, kirim: false);
+    }
     final terkirim = <String, int>{};
     final catatan = <String>[];
     final idHp = await db.idHp();
@@ -78,16 +93,18 @@ class MesinSinkron {
     terkirim['sesi'] = await _kirimSesi(idHp);
     kabar?.call('Mengirim absensi…');
     terkirim['absensi'] = await _kirimAbsensi();
-    await db.simpanPengaturan(
-      KunciPengaturan.lastSyncAt,
-      DateTime.now().toUtc().toIso8601String(),
-    );
+    await _simpanWaktuSinkron();
     return HasilSinkron(
       diterima: diterima,
       terkirim: terkirim,
       catatan: catatan,
     );
   }
+
+  Future<void> _simpanWaktuSinkron() => db.simpanPengaturan(
+    KunciPengaturan.lastSyncAt,
+    DateTime.now().toUtc().toIso8601String(),
+  );
 
   // ---------------------------------------------------------------- unduh
 
@@ -490,6 +507,23 @@ class MesinSinkron {
     _jamaahTertunda
       ..clear()
       ..addAll(sisa);
+  }
+
+  /// Tanpa kirim, jamaah lokal yang memegang kode / ID sensus jamaah server
+  /// belum dibereskan, jadi jamaah server itu masih tersimpan tanpa keduanya.
+  /// Mundurkan kursor supaya ia diunduh lagi (dan dilengkapi) di sinkron
+  /// berikutnya, setelah bentroknya dibereskan saat kirim.
+  Future<void> _unduhUlangJamaahTertunda() async {
+    if (_jamaahTertunda.isEmpty) return;
+    final paling = _jamaahTertunda
+        .map((d) => d.updatedAt.value)
+        .reduce((a, b) => a.isBefore(b) ? a : b);
+    _jamaahTertunda.clear();
+    const kunci = 'kursor_jamaah';
+    final kursor = await db.bacaPengaturan(kunci);
+    if (kursor == null || paling.isBefore(DateTime.parse(kursor))) {
+      await db.simpanPengaturan(kunci, paling.toUtc().toIso8601String());
+    }
   }
 
   Future<int> _kirimWajah() async {

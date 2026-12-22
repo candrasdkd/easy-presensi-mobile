@@ -382,6 +382,54 @@ void main() {
     );
   });
 
+  group('unduh saja (sinkron otomatis)', () {
+    Future<HasilSinkron> unduh(AppDatabase db) =>
+        MesinSinkron(db, server, ukuranHalaman: 2).jalankan(kirim: false);
+
+    test('data server masuk, data HP ini tidak terkirim', () async {
+      final a = await hp1.simpanJamaah(nama: 'Ahmad', setujuBiometrik: true);
+      await sinkron(hp1);
+      final sebelum = server.jumlahKirim;
+
+      await hp2.simpanJamaah(nama: 'Budi', setujuBiometrik: true);
+      final h = await unduh(hp2);
+      expect(h.kirim, isFalse);
+      expect(h.diterima['jamaah'], 1);
+      expect(h.totalTerkirim, 0);
+      expect(server.jumlahKirim, sebelum);
+      expect(await hp2.ambilJamaah(a), isNotNull);
+      expect(await hp2.jumlahBelumUpload(), 1);
+      expect(await hp2.bacaPengaturan(KunciPengaturan.lastSyncAt), isNotNull);
+
+      await sinkron(hp2);
+      expect(await hp2.jumlahBelumUpload(), 0);
+      expect(server.tabel['jamaah'], hasLength(2));
+    });
+
+    test(
+      'kode dipakai jamaah HP ini yang belum terkirim: dilengkapi saat kirim',
+      () async {
+        final a = await hp1.simpanJamaah(
+          nama: 'Ahmad',
+          kode: 'K1',
+          setujuBiometrik: true,
+        );
+        final c = await hp1.simpanJamaah(nama: 'Citra', setujuBiometrik: true);
+        await sinkron(hp1);
+        // Citra diubah jauh setelah Ahmad (lewat jendela tumpang unduhan).
+        server.tabel['jamaah']![c]!['updated_at'] = '2026-12-01T01:00:00Z';
+
+        await hp2.simpanJamaah(nama: 'Budi', kode: 'K1', setujuBiometrik: true);
+        await unduh(hp2);
+        expect((await hp2.ambilJamaah(a))!.kode, isNull);
+
+        final h = await sinkron(hp2);
+        expect(h.catatan.single, contains('"K1"'));
+        expect((await hp2.ambilJamaah(a))!.kode, 'K1');
+      },
+    );
+  });
+
   test('sinkron kedua tanpa perubahan tidak mengirim apa-apa', () async {
     await hp1.simpanJamaah(nama: 'Ahmad', setujuBiometrik: true);
     await sinkron(hp1);
