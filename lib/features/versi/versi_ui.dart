@@ -5,19 +5,24 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../app/providers.dart';
 import '../../core/versi/versi.dart';
 
+/// Halaman app di Play Store (dibuka langsung di aplikasi Play Store).
+const urlPlayStore =
+    'https://play.google.com/store/apps/details?id=id.pengajian.absensi_pengajian';
+
+/// Buka Play Store. `url_android` di server hanya dipakai kalau diisi
+/// (misalnya link uji tertutup Play Console).
 Future<void> bukaUpdate(BuildContext context, InfoVersi info) async {
-  final url = info.urlAndroid;
-  final ok =
-      url != null &&
-      url.isNotEmpty &&
-      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+  final url = (info.urlAndroid?.isNotEmpty ?? false)
+      ? info.urlAndroid!
+      : urlPlayStore;
+  final ok = await launchUrl(
+    Uri.parse(url),
+    mode: LaunchMode.externalApplication,
+  ).catchError((_) => false);
   if (!ok && context.mounted) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Versi ${info.terbaru} belum punya link unduhan. '
-          'Minta pengurus memasang versi terbaru.',
-        ),
+      const SnackBar(
+        content: Text('Play Store tidak bisa dibuka. Update lewat Play Store.'),
       ),
     );
   }
@@ -100,15 +105,14 @@ class SpandukVersi extends ConsumerWidget {
                   ],
                 ),
               ),
-              if (info.urlAndroid?.isNotEmpty ?? false)
-                FilledButton(
-                  onPressed: () => bukaUpdate(context, info),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: warna,
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  child: const Text('Update'),
+              FilledButton(
+                onPressed: () => bukaUpdate(context, info),
+                style: FilledButton.styleFrom(
+                  backgroundColor: warna,
+                  visualDensity: VisualDensity.compact,
                 ),
+                child: const Text('Update'),
+              ),
             ],
           ),
         ),

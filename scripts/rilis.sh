@@ -7,7 +7,7 @@
 #   pubspec.yaml                     version: 1.2.0+<kode build +1>
 #   lib/core/versi/versi_lokal.dart  versiRilis = '1.2.0'
 #   ../easy-presensi-web/package.json "version": "1.2.0"
-# Lalu tes kedua proyek dan build APK + AAB (Play Store).
+# Lalu tes kedua proyek dan build AAB untuk Play Store (+ APK untuk uji di HP).
 # Commit, push, upload Play Store, dan "Terbitkan" di halaman Sinkron
 # tetap dilakukan sendiri.
 set -euo pipefail
@@ -36,15 +36,17 @@ echo "== Tes web"
 (cd "$WEB" && npm test --silent && npm run build --silent)
 
 echo "== Build Android"
-fvm flutter build apk --release --target-platform android-arm64 --dart-define-from-file=env.json
 fvm flutter build appbundle --release --dart-define-from-file=env.json
+fvm flutter build apk --release --target-platform android-arm64 --dart-define-from-file=env.json
 
 cat <<SELESAI
 
 Selesai. Langkah berikutnya:
   1. Commit & push kedua repo (web otomatis tayang di Vercel).
   2. Upload build/app/outputs/bundle/release/app-release.aab ke Play Console
-     (atau pasang APK: build/app/outputs/flutter-apk/app-release.apk).
-  3. Buka app Android versi $VERSI → Sinkron → "Terbitkan $VERSI sebagai
-     versi terbaru". Perangkat yang lebih lama akan diberi tahu.
+     dan tunggu sampai lolos review & tayang.
+  3. Setelah tayang: buka app Android versi $VERSI → Sinkron → "Terbitkan
+     $VERSI sebagai versi terbaru". Perangkat yang lebih lama mendapat
+     spanduk dengan tombol Update yang membuka Play Store.
+     (Jangan terbitkan sebelum tayang, nanti tombolnya membuka versi lama.)
 SELESAI

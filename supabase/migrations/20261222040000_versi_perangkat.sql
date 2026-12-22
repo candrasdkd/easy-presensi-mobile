@@ -4,8 +4,8 @@
 --   versi_terbaru  aplikasi yang lebih lama menampilkan spanduk "Versi baru".
 --   versi_minimal  aplikasi di bawah ini tidak boleh scan / sinkron
 --                  (dipakai kalau format data atau model wajah berubah).
---   url_android    ke mana tombol Update di Android mengarah (Play Store /
---                  file APK). Kosong = hanya pemberitahuan.
+--   url_android    opsional. Kosong = tombol Update membuka halaman app di
+--                  Play Store; isi kalau perlu link lain (mis. uji tertutup).
 -- perangkat: setiap HP / browser melapor versinya saat sinkron, supaya
 -- kelihatan perangkat mana yang belum update.
 
