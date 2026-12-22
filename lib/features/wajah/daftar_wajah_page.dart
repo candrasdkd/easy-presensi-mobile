@@ -6,6 +6,7 @@ import '../../core/face/face_detector.dart';
 import '../../core/face/face_scan_controller.dart';
 import '../../core/face/liveness.dart';
 import '../../core/face/widgets/kamera_wajah_view.dart';
+import 'baris_pratinjau.dart';
 
 /// Pendaftaran wajah terarah: (kedip) → lurus → toleh kiri → toleh kanan
 /// → dongak → tunduk.
@@ -185,19 +186,7 @@ class _DaftarWajahPageState extends State<DaftarWajahPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              for (final s in _hasil)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.memory(s.pratinjauJpg, width: 72, height: 72),
-                  ),
-                ),
-            ],
-          ),
+          BarisPratinjau([for (final s in _hasil) s.pratinjauJpg]),
           const SizedBox(height: 16),
           Text(
             '${_hasil.length} sampel wajah tersimpan',

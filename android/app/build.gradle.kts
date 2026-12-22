@@ -32,6 +32,7 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["labelApp"] = "Absensi Pengajian"
     }
 
     signingConfigs {
@@ -46,6 +47,20 @@ android {
     }
 
     buildTypes {
+        // Build debug terpasang sebagai app terpisah ("Absensi (dev)", data
+        // sendiri), jadi bisa diuji di HP yang sudah memasang versi Play
+        // Store tanpa uninstall.
+        debug {
+            applicationIdSuffix = ".dev"
+            manifestPlaceholders["labelApp"] = "Absensi (dev)"
+        }
+        // Build profile (performa mendekati rilis) juga terpasang sebagai app
+        // dev, supaya beban CPU/baterai bisa diukur tanpa menimpa versi Play
+        // Store.
+        getByName("profile") {
+            applicationIdSuffix = ".dev"
+            manifestPlaceholders["labelApp"] = "Absensi (dev)"
+        }
         release {
             signingConfig = if (kunciRilis.isNotEmpty()) {
                 signingConfigs.getByName("rilis")

@@ -174,10 +174,16 @@ class _Header extends StatelessWidget {
                 style: teks.labelLarge?.copyWith(color: w.onSurfaceVariant),
               ),
               const SizedBox(height: 2),
-              Text(
-                "Assalamu'alaikum",
-                style: teks.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
+              // Selalu satu baris; mengecil di layar sempit.
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  "Assalamu'alaikum",
+                  maxLines: 1,
+                  style: teks.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
             ],
@@ -517,8 +523,10 @@ class _KartuSinkron extends ConsumerWidget {
     };
     final keterangan = catatan.isNotEmpty
         ? '${catatan.length} hal perlu diperhatikan · ketuk untuk lihat'
+        : !aman && jenis == JenisPenanda.online
+        ? 'Tekan Sinkron untuk mengirim ke server'
         : p == null || jenis == JenisPenanda.online
-        ? 'Otomatis · terakhir ${formatRelatif(r.sinkronTerakhir)}'
+        ? 'Data server diperbarui ${formatRelatif(r.sinkronTerakhir)}'
         : '${p.label} · ${p.keterangan}';
     return _Kartu(
       onTap: onTap,
@@ -637,7 +645,7 @@ class _KartuOfflineState extends State<_KartuOffline> {
         'Absen tanpa internet',
         modeCoba
             ? 'Semua tersimpan di HP ini'
-            : 'Tersimpan di HP dan terkirim otomatis saat ada internet',
+            : 'Tersimpan di HP, kirim lewat Sinkron saat ada internet',
       ),
     ];
 

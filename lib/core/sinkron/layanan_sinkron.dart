@@ -50,16 +50,21 @@ class StatusSinkron {
   );
 }
 
+/// [kirim] false = hanya unduh data dari server, tanpa mengirim data HP ini.
 typedef JalankanSinkron =
-    Future<HasilSinkron> Function(void Function(String kabar) kabar);
+    Future<HasilSinkron> Function({
+      required bool kirim,
+      required void Function(String kabar) kabar,
+    });
 
 /// Satu-satunya jalan untuk sinkron, otomatis maupun dari tombol, supaya
 /// tidak pernah ada dua sinkron berjalan bersamaan.
 ///
-/// Selama [mulai] (app terbuka, sudah login) dan ada jaringan, sinkron jalan
-/// sendiri:
+/// Data dari HP ini (absen, jamaah, wajah) hanya dikirim lewat tombol
+/// ([sinkron]). Yang otomatis hanya **mengunduh** data server (jamaah,
+/// wajah, sesi & absensi dari HP lain, versi app), selama [mulai] (app
+/// terbuka, sudah login) dan ada jaringan:
 /// - saat dibuka, dan saat jaringan menyala lagi;
-/// - [jedaPerubahan] setelah ada data baru di HP (absen, jamaah, wajah);
 /// - setiap [berkala], untuk menarik data dari HP lain;
 /// - saat app kembali dari latar, kalau sinkron terakhir sudah lewat
 ///   [jedaKembali].
@@ -71,8 +76,6 @@ class LayananSinkron {
     required this.jalankan,
     required this.boleh,
     required this.jaringan,
-    required this.belumTerkirim,
-    this.jedaPerubahan = const Duration(seconds: 5),
     this.berkala = const Duration(minutes: 5),
     this.jedaKembali = const Duration(minutes: 1),
     DateTime Function()? jam,
@@ -87,10 +90,6 @@ class LayananSinkron {
   /// Ada jaringan atau tidak; event pertama = keadaan saat ini.
   final Stream<bool> jaringan;
 
-  /// Jumlah data di HP yang belum terkirim.
-  final Stream<int> belumTerkirim;
-
-  final Duration jedaPerubahan;
   final Duration berkala;
   final Duration jedaKembali;
   final DateTime Function() _jam;
@@ -102,12 +101,12 @@ class LayananSinkron {
   Stream<StatusSinkron> get pantau => _pantau.stream;
 
   Future<HasilSinkron>? _berjalan;
+  bool _berjalanKirim = false;
+  Future<HasilSinkron>? _antre;
   bool _jalan = false;
   bool _latar = false;
-  bool _perluLagi = false;
   bool _tahuJaringan = false;
   int _gagal = 0;
-  int? _belum;
   DateTime? _coba;
   Timer? _timer;
   DateTime? _jadwal;
@@ -118,16 +117,13 @@ class LayananSinkron {
   void mulai() {
     if (_jalan) return;
     _jalan = true;
-    _langganan
-      // Galat stream (mis. plugin jaringan gagal) tidak boleh mematikan app.
-      ..add(jaringan.listen(_saatJaringan, onError: (Object _) {}))
-      ..add(belumTerkirim.listen(_saatBelum, onError: (Object _) {}));
+    // Galat stream (mis. plugin jaringan gagal) tidak boleh mematikan app.
+    _langganan.add(jaringan.listen(_saatJaringan, onError: (Object _) {}));
   }
 
   Future<void> berhenti() async {
     _jalan = false;
     _tahuJaringan = false;
-    _belum = null;
     _batalkanJadwal();
     for (final l in _langganan) {
       await l.cancel();
@@ -155,21 +151,39 @@ class LayananSinkron {
     _jadwalkan(lama ? Duration.zero : _jedaSetelahSelesai());
   }
 
-  /// Sinkron sekarang juga (tombol). Kalau sinkron sedang berjalan, ikut
-  /// menunggu yang itu. Galat diteruskan ke pemanggil.
-  Future<HasilSinkron> sinkron() =>
-      _berjalan ??= _jalankan().whenComplete(() => _berjalan = null);
+  /// Sinkron sekarang juga (tombol): unduh lalu kirim data HP ini. Kalau
+  /// unduhan otomatis sedang berjalan, menunggu itu selesai dulu; kalau
+  /// sinkron dari tombol sedang berjalan, ikut menunggu yang itu. Galat
+  /// diteruskan ke pemanggil.
+  Future<HasilSinkron> sinkron() {
+    final ada = _berjalan;
+    if (ada == null) return _mulaiJalan(kirim: true);
+    if (_berjalanKirim) return ada;
+    return _antre ??= ada.then<void>((_) {}, onError: (Object _) {}).then((_) {
+      _antre = null;
+      return sinkron();
+    });
+  }
+
+  Future<HasilSinkron> _mulaiJalan({required bool kirim}) {
+    _berjalanKirim = kirim;
+    return _berjalan = _jalankan(
+      kirim: kirim,
+    ).whenComplete(() => _berjalan = null);
+  }
 
   /// Catatan sudah dibaca di halaman Sinkron.
   void bersihkanCatatan() => _kabari(_status._ubah(catatan: const []));
 
-  Future<HasilSinkron> _jalankan() async {
+  Future<HasilSinkron> _jalankan({required bool kirim}) async {
     _batalkanJadwal();
-    _perluLagi = false;
     _coba = _jam();
     _kabari(_status._ubah(berjalan: true, kabar: 'Menghubungi server…'));
     try {
-      final h = await jalankan((k) => _kabari(_status._ubah(kabar: k)));
+      final h = await jalankan(
+        kirim: kirim,
+        kabar: (k) => _kabari(_status._ubah(kabar: k)),
+      );
       _gagal = 0;
       _kabari(
         StatusSinkron(
@@ -193,19 +207,15 @@ class LayananSinkron {
       );
       rethrow;
     } finally {
-      _jadwalkan(
-        _perluLagi && _gagal == 0 ? jedaPerubahan : _jedaSetelahSelesai(),
-      );
+      _jadwalkan(_jedaSetelahSelesai());
     }
   }
 
   Future<void> _otomatis() async {
     _jadwal = null;
-    if (!_otomatisJalan) return;
-    if (_berjalan != null) {
-      _perluLagi = true;
-      return;
-    }
+    // Yang sedang berjalan juga mengunduh; jadwal berikutnya dibuat saat
+    // ia selesai.
+    if (!_otomatisJalan || _berjalan != null) return;
     bool ok;
     try {
       ok = _status.online && await boleh();
@@ -217,8 +227,9 @@ class LayananSinkron {
       _jadwalkan(berkala);
       return;
     }
+    if (_berjalan != null) return; // tombol ditekan selagi memeriksa
     try {
-      await sinkron();
+      await _mulaiJalan(kirim: false);
     } catch (_) {
       // Sudah tercatat di status; dicoba lagi sesuai jadwal.
     }
@@ -234,18 +245,6 @@ class LayananSinkron {
     } else if (pertama || !dulu) {
       _gagal = 0;
       _jadwalkan(pertama ? Duration.zero : const Duration(seconds: 2));
-    }
-  }
-
-  void _saatBelum(int n) {
-    final dulu = _belum;
-    _belum = n;
-    // Hanya data baru. Turunnya angka (terkirim) tidak memicu apa-apa.
-    if (dulu == null || n <= dulu) return;
-    if (_berjalan != null) {
-      _perluLagi = true;
-    } else if (_gagal == 0) {
-      _jadwalkan(jedaPerubahan);
     }
   }
 

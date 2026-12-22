@@ -11,7 +11,7 @@
          res/xml/data_extraction_rules.xml). allowBackup untuk Android ≤ 11,
          dataExtractionRules untuk Android 12+ (termasuk pindah HP). -->
     <application
-        android:label="Absensi Pengajian"
+        android:label="${labelApp}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"

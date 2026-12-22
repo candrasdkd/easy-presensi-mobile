@@ -1,3 +1,4 @@
+import 'dart:async' show unawaited;
 import 'dart:ui' show Size;
 
 import 'package:camera/camera.dart';
@@ -7,6 +8,7 @@ import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'face_detector.dart';
 import 'face_embedder.dart';
 import 'image_proses.dart';
+import 'pembatas_deteksi.dart';
 
 /// Hasil deteksi satu frame, diberikan ke alur (daftar/cocokkan/absen).
 class InfoWajah {
@@ -56,7 +58,16 @@ class FaceScanController extends ChangeNotifier {
   /// Batas toleh kiri/kanan sebelum wajah dianggap "menoleh".
   double sudutMaksimalY = 15;
 
+  /// Setiap frame kamera disalin dari Android ke Dart, dan itu yang paling
+  /// membebani HP (bukan deteksinya). Deteksi + kedip cukup 15 frame/detik;
+  /// lebih dari itu hanya membuang baterai.
+  static const fpsKamera = 15;
+
+  /// Selama tidak ada wajah, frame cukup diperiksa sekitar 5 kali per detik.
+  static const jedaTanpaWajah = Duration(milliseconds: 200);
+
   final _detektor = DetektorWajah();
+  final _pembatas = PembatasDeteksi(jeda: jedaTanpaWajah);
   FaceEmbedder? _embedder;
   CameraController? _kamera;
   int _rotasi = 0;
@@ -64,13 +75,38 @@ class FaceScanController extends ChangeNotifier {
   bool _sibuk = false;
   bool _jeda = false;
   bool _dibuang = false;
+
+  /// Naik setiap kamera dimatikan, supaya [mulai] yang masih berjalan tahu
+  /// kameranya tidak jadi dipakai.
+  int _generasi = 0;
+  Future<void>? _memulai;
   String? _galat;
 
   CameraController? get kamera => _kamera;
   bool get siap => _kamera?.value.isInitialized ?? false;
   String? get galat => _galat;
 
+  /// Menyalakan kamera; tidak apa-apa kalau kamera sudah menyala. Kalau
+  /// kamera sedang dinyalakan, tunggu itu dulu: proses lama yang dibatalkan
+  /// [matikanKamera] tidak membuat panggilan ini ikut gagal.
   Future<void> mulai() async {
+    final generasi = _generasi;
+    while (_memulai != null) {
+      await _memulai;
+    }
+    if (_dibuang || generasi != _generasi || _kamera != null) return;
+    final proses = _memulai = _mulai();
+    try {
+      await proses;
+    } finally {
+      if (identical(_memulai, proses)) _memulai = null;
+    }
+  }
+
+  Future<void> _mulai() async {
+    if (_dibuang || _kamera != null) return;
+    final generasi = _generasi;
+    bool batal() => _dibuang || generasi != _generasi;
     try {
       _embedder ??= await FaceEmbedder.muat();
     } catch (e) {
@@ -84,19 +120,39 @@ class FaceScanController extends ChangeNotifier {
         orElse: () => daftar.first,
       );
       _rotasi = rotasiFrame(depan);
-      final c = CameraController(
+      CameraController buat({int? fps}) => CameraController(
         depan,
         ResolutionPreset.medium,
         enableAudio: false,
+        fps: fps,
         imageFormatGroup: ImageFormatGroup.nv21,
       );
-      await c.initialize();
-      if (_dibuang) {
+      var c = buat(fps: fpsKamera);
+      try {
+        await c.initialize();
+      } on CameraException catch (e) {
+        if (e.code == 'CameraAccessDenied') rethrow;
+        // HP yang tidak mendukung fps itu: pakai bawaan kameranya.
+        await c.dispose();
+        c = buat();
+        await c.initialize();
+      }
+      if (batal()) {
         await c.dispose();
         return;
       }
-      await c.startImageStream(_olahFrame);
+      _pembatas.ulang();
+      // Dicatat sebelum stream dimulai, supaya dispose / matikanKamera yang
+      // datang di tengah jalan ikut mematikannya (kalau tidak, kamera terus
+      // menyala di belakang layar).
       _kamera = c;
+      try {
+        await c.startImageStream(_olahFrame);
+      } on CameraException {
+        if (batal()) return;
+        rethrow;
+      }
+      if (batal()) return;
       notifyListeners();
     } on CameraException catch (e) {
       _setGalat(
@@ -117,14 +173,20 @@ class FaceScanController extends ChangeNotifier {
   /// Model wajah tetap dimuat; panggil [mulai] untuk menyalakan lagi.
   Future<void> matikanKamera() async {
     _jeda = true;
+    _generasi++;
     final k = _kamera;
     _kamera = null;
     notifyListeners();
-    if (k == null) return;
+    if (k != null) await _tutup(k);
+  }
+
+  static Future<void> _tutup(CameraController k) async {
     try {
       if (k.value.isStreamingImages) await k.stopImageStream();
     } on CameraException catch (_) {}
-    await k.dispose();
+    try {
+      await k.dispose();
+    } on CameraException catch (_) {}
   }
 
   /// Lanjut memproses frame setelah sidik diambil.
@@ -134,7 +196,7 @@ class FaceScanController extends ChangeNotifier {
   void jeda() => _jeda = true;
 
   Future<void> _olahFrame(CameraImage frame) async {
-    if (_sibuk || _jeda || _dibuang) return;
+    if (_sibuk || _jeda || _dibuang || !_pembatas.boleh) return;
     _sibuk = true;
     try {
       final nv21 = frame.planes.length == 1
@@ -151,6 +213,7 @@ class FaceScanController extends ChangeNotifier {
       }
 
       final wajah = await _detektor.deteksi(input);
+      _pembatas.catat(adaWajah: wajah.isNotEmpty);
       if (_dibuang || _jeda) return;
 
       final gambarTegak = _rotasi % 180 == 0
@@ -212,10 +275,7 @@ class FaceScanController extends ChangeNotifier {
     _dibuang = true;
     final k = _kamera;
     _kamera = null;
-    if (k != null) {
-      if (k.value.isStreamingImages) k.stopImageStream();
-      k.dispose();
-    }
+    if (k != null) unawaited(_tutup(k));
     _detektor.tutup();
     _embedder?.tutup();
     super.dispose();

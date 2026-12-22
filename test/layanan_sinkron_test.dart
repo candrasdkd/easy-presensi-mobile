@@ -6,13 +6,14 @@ import 'package:absensi_pengajian/features/sinkron/penanda_sinkron.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Layanan dengan server, jaringan, dan antrean data tiruan.
+/// Layanan dengan server dan jaringan tiruan.
 class _Uji {
   _Uji(FakeAsync f) {
     final jam = f.getClock(DateTime(2026, 12, 22, 19));
     layanan = LayananSinkron(
-      jalankan: (kabar) async {
+      jalankan: ({required kirim, required kabar}) async {
         jalan++;
+        mode.add(kirim);
         kabar('Mengunduh…');
         final t = tahan;
         if (t != null) return t.future;
@@ -22,25 +23,25 @@ class _Uji {
       },
       boleh: () async => boleh,
       jaringan: jaringan.stream,
-      belumTerkirim: belum.stream,
       jam: jam.now,
     );
   }
 
   late final LayananSinkron layanan;
   final jaringan = StreamController<bool>();
-  final belum = StreamController<int>();
   int jalan = 0;
+
+  /// `kirim` tiap sinkron: false = hanya unduh.
+  final mode = <bool>[];
   bool boleh = true;
   Object? gagal;
   Completer<HasilSinkron>? tahan;
   List<String> catatan = const [];
 
-  /// Mulai dengan jaringan menyala dan [n] data belum terkirim.
-  void mulaiOnline(FakeAsync f, {int n = 0}) {
+  /// Mulai dengan jaringan menyala.
+  void mulaiOnline(FakeAsync f) {
     layanan.mulai();
     jaringan.add(true);
-    belum.add(n);
     f.elapse(Duration.zero);
   }
 }
@@ -61,25 +62,21 @@ void main() {
       expect(u.layanan.status.online, isTrue);
       expect(u.layanan.status.hasil, isNotNull);
       expect(u.layanan.status.berjalan, isFalse);
+      expect(u.mode, [false], reason: 'otomatis hanya mengunduh');
     });
   });
 
-  test('data baru dikirim beberapa detik kemudian, lalu berkala', () {
+  test('otomatis hanya mengunduh tiap 5 menit; tombol mengunduh & kirim', () {
     fakeAsync((f) {
       final u = _Uji(f)..mulaiOnline(f);
-      expect(u.jalan, 1);
-
-      u.belum.add(1); // absen baru
-      f.elapse(const Duration(seconds: 3));
-      u.belum.add(2); // absen berikutnya ikut, jadwal tidak mundur
-      f.elapse(const Duration(seconds: 2));
-      expect(u.jalan, 2);
-
-      u.belum.add(0); // terkirim: tidak memicu apa-apa
       f.elapse(const Duration(minutes: 4, seconds: 59));
-      expect(u.jalan, 2);
+      expect(u.jalan, 1);
       f.elapse(const Duration(seconds: 1));
-      expect(u.jalan, 3, reason: 'menarik data HP lain tiap 5 menit');
+      expect(u.mode, [false, false], reason: 'menarik data HP lain');
+
+      u.layanan.sinkron();
+      f.flushMicrotasks();
+      expect(u.mode, [false, false, true]);
     });
   });
 
@@ -90,11 +87,22 @@ void main() {
       expect(u.layanan.status.berjalan, isTrue);
       expect(u.layanan.status.kabar, 'Mengunduh…');
 
+      // Tombol ditekan selagi unduhan otomatis berjalan: menunggu, lalu
+      // sinkron penuh sekali saja.
       final a = u.layanan.sinkron();
       final b = u.layanan.sinkron();
-      u.belum.add(1); // data baru selagi berjalan
       f.elapse(const Duration(minutes: 1));
       expect(u.jalan, 1);
+
+      final unduh = u.tahan!;
+      u.tahan = Completer();
+      unduh.complete(HasilSinkron(diterima: {}, terkirim: {}, kirim: false));
+      f.flushMicrotasks();
+      expect(u.mode, [false, true]);
+
+      // Jadwal otomatis lewat selagi tombol berjalan: tidak ikut jalan.
+      f.elapse(const Duration(minutes: 10));
+      expect(u.jalan, 2);
 
       final h = HasilSinkron(diterima: {}, terkirim: {'absensi': 1});
       u.tahan!.complete(h);
@@ -103,10 +111,7 @@ void main() {
       b.then((v) => hb = v);
       f.flushMicrotasks();
       expect((ha, hb), (h, h));
-
-      u.tahan = null;
-      f.elapse(const Duration(seconds: 5));
-      expect(u.jalan, 2, reason: 'data yang masuk selagi sinkron menyusul');
+      expect(u.layanan.sinkron(), isNot(same(a)));
     });
   });
 
@@ -117,7 +122,6 @@ void main() {
       expect(u.jalan, 1);
       expect(u.layanan.status.galat, isNotNull);
 
-      u.belum.add(1); // tidak mempercepat percobaan berikutnya
       f.elapse(const Duration(seconds: 29));
       expect(u.jalan, 1);
       f.elapse(const Duration(seconds: 1));
@@ -157,7 +161,6 @@ void main() {
     fakeAsync((f) {
       final u = _Uji(f)..mulaiOnline(f);
       u.layanan.keLatar();
-      u.belum.add(3);
       f.elapse(const Duration(minutes: 30));
       expect(u.jalan, 1);
 
@@ -178,7 +181,6 @@ void main() {
     fakeAsync((f) {
       final u = _Uji(f)..mulaiOnline(f);
       u.layanan.berhenti();
-      u.belum.add(5);
       f.elapse(const Duration(hours: 1));
       expect(u.jalan, 1);
     });
@@ -209,7 +211,7 @@ void main() {
     test('offline: data menunggu internet', () {
       final x = p(const StatusSinkron(online: false), belum: 3);
       expect(x.jenis, JenisPenanda.offline);
-      expect(x.keterangan, '3 data dikirim otomatis saat ada internet');
+      expect(x.keterangan, '3 data belum dikirim · tersimpan di HP');
     });
 
     test('Wi-Fi nyala tapi internet mati dianggap offline', () {
@@ -237,13 +239,13 @@ void main() {
       );
     });
 
-    test('online: kapan terakhir tersinkron', () {
+    test('online: kapan terakhir diperbarui, data menunggu tombol', () {
       final s = StatusSinkron(
         hasil: HasilSinkron(diterima: {}, terkirim: {}),
         selesai: jam.subtract(const Duration(minutes: 3)),
       );
-      expect(p(s).keterangan, 'Tersinkron 3 menit lalu');
-      expect(p(s, belum: 2).keterangan, '2 data segera dikirim');
+      expect(p(s).keterangan, 'Diperbarui 3 menit lalu');
+      expect(p(s, belum: 2).keterangan, '2 data belum dikirim · ketuk Sinkron');
       expect(
         Penanda.dari(const StatusSinkron(), belum: 0).keterangan,
         'Belum pernah sinkron',

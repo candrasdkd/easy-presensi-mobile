@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
-import '../../core/db/app_database.dart';
 import '../../core/format.dart';
 import '../../core/sinkron/layanan_sinkron.dart';
 import 'sinkron_page.dart';
@@ -36,7 +35,7 @@ class Penanda {
         'Offline',
         belum == 0
             ? 'Absen tetap bisa, tersimpan di HP'
-            : '$belum data dikirim otomatis saat ada internet',
+            : '$belum data belum dikirim · tersimpan di HP',
       );
     }
     final galat = s.galat;
@@ -47,7 +46,7 @@ class Penanda {
               'Tidak ada internet',
               belum == 0
                   ? 'Dicoba lagi otomatis'
-                  : '$belum data menunggu · dicoba lagi otomatis',
+                  : '$belum data belum dikirim · tersimpan di HP',
             )
           : const Penanda(
               JenisPenanda.gagal,
@@ -60,10 +59,10 @@ class Penanda {
       JenisPenanda.online,
       'Online',
       belum > 0
-          ? '$belum data segera dikirim'
+          ? '$belum data belum dikirim · ketuk Sinkron'
           : kapan == null
           ? 'Belum pernah sinkron'
-          : 'Tersinkron ${formatRelatif(kapan, sekarang: sekarang)}',
+          : 'Diperbarui ${formatRelatif(kapan, sekarang: sekarang)}',
     );
   }
 
@@ -105,13 +104,6 @@ final belumTerkirimProvider = StreamProvider<int>(
   (ref) => ref.watch(databaseProvider).pantauBelumUpload(),
 );
 
-final _sinkronTerakhirProvider = StreamProvider<DateTime?>(
-  (ref) => ref
-      .watch(databaseProvider)
-      .pantauPengaturan(KunciPengaturan.lastSyncAt)
-      .map((v) => v == null ? null : DateTime.tryParse(v)),
-);
-
 /// Null di mode coba (tidak ada sinkron, jadi tidak ada yang ditandai).
 final penandaSinkronProvider = Provider<Penanda?>((ref) {
   if (ref.watch(modeCobaProvider).value ?? false) return null;
@@ -121,7 +113,7 @@ final penandaSinkronProvider = Provider<Penanda?>((ref) {
   return Penanda.dari(
     status,
     belum: ref.watch(belumTerkirimProvider).value ?? 0,
-    terakhir: ref.watch(_sinkronTerakhirProvider).value,
+    terakhir: ref.watch(sinkronTerakhirProvider).value,
   );
 });
 
@@ -172,7 +164,7 @@ class ChipSinkron extends ConsumerWidget {
                   Icon(p.ikon, size: 16, color: p.warna),
                 const SizedBox(width: 5),
                 Text(
-                  p.label,
+                  p.labelPendek,
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
                     color: p.warna,
                     fontWeight: FontWeight.w700,
@@ -219,7 +211,7 @@ class IkonSinkronScan extends ConsumerWidget {
   }
 }
 
-/// Satu baris "● Offline · 3 data dikirim otomatis…" untuk latar gelap.
+/// Satu baris "● Offline · 3 data belum dikirim…" untuk latar gelap.
 class BarisSinkronGelap extends ConsumerWidget {
   const BarisSinkronGelap({super.key});
 

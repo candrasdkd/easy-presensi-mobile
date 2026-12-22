@@ -52,7 +52,7 @@ class _GerbangAplikasi extends ConsumerWidget {
   }
 }
 
-/// Sinkron otomatis jalan selama sudah login dan app tampil di layar.
+/// Unduh data server otomatis selama sudah login dan app tampil di layar.
 /// Berhenti saat keluar akun (widget ini dibuang) dan saat app ke latar.
 class _SinkronOtomatis extends ConsumerStatefulWidget {
   const _SinkronOtomatis({required this.child});

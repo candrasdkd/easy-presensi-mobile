@@ -75,8 +75,8 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
         return;
       }
     }
-    // Sinkron otomatis dan tombol ini lewat satu jalur: kalau sinkron
-    // otomatis sedang berjalan, tombol ikut menunggu yang itu.
+    // Unduh otomatis dan tombol ini lewat satu jalur: kalau unduhan
+    // otomatis sedang berjalan, tombol menunggu itu selesai lalu mengirim.
     try {
       await ref.read(layananSinkronProvider).sinkron();
       HapticFeedback.mediumImpact();
@@ -173,8 +173,8 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                 leading: const Icon(Icons.cloud_off),
                 title: const Text('Sinkron gagal'),
                 subtitle: Text(
-                  '${pesanGalatSinkron(galat)}\n\nData di HP aman dan '
-                  'dicoba kirim lagi otomatis.',
+                  '${pesanGalatSinkron(galat)}\n\nData di HP aman. Tekan '
+                  'Sinkron sekarang untuk mencoba lagi.',
                 ),
               ),
             ),
@@ -219,9 +219,12 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                         const Icon(Icons.cloud_done),
                         const SizedBox(width: 8),
                         Text(
-                          selesai == null
-                              ? 'Sinkron berhasil'
-                              : 'Sinkron berhasil · ${formatJam(selesai)}',
+                          [
+                            hasil.kirim
+                                ? 'Sinkron berhasil'
+                                : 'Data diperbarui',
+                            if (selesai != null) formatJam(selesai),
+                          ].join(' · '),
                           style: teks.titleMedium,
                         ),
                       ],
@@ -233,7 +236,8 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                         TableRow(
                           children: [
                             const SizedBox(),
-                            Text('Terkirim', style: teks.labelMedium),
+                            if (hasil.kirim)
+                              Text('Terkirim', style: teks.labelMedium),
                             Text('Diterima', style: teks.labelMedium),
                           ],
                         ),
@@ -246,7 +250,8 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                                 ),
                                 child: Text(_labelTabel[t]!),
                               ),
-                              Text('${hasil.terkirim[t] ?? 0}'),
+                              if (hasil.kirim)
+                                Text('${hasil.terkirim[t] ?? 0}'),
                               Text('${hasil.diterima[t] ?? 0}'),
                             ],
                           ),
@@ -268,14 +273,13 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                   Text('Kapan sinkron?', style: teks.titleSmall),
                   const SizedBox(height: 6),
                   const Text(
-                    '• Otomatis selama aplikasi terbuka dan ada internet: '
-                    'saat dibuka, beberapa detik setelah ada absen atau data '
-                    'baru, dan tiap 5 menit untuk mengambil jamaah & wajah '
-                    'dari HP lain.\n'
-                    '• Tombol di atas untuk sinkron saat itu juga, mis. '
-                    'sebelum berangkat.\n'
-                    '• Absen tetap bisa tanpa internet; terkirim otomatis '
-                    'begitu ada sinyal.',
+                    '• Data dari server (jamaah, wajah, absensi dari HP '
+                    'lain, versi app) diunduh otomatis selama aplikasi '
+                    'terbuka dan ada internet: saat dibuka, saat internet '
+                    'tersambung lagi, dan tiap 5 menit.\n'
+                    '• Absen dan data baru dari HP ini tersimpan di HP, dan '
+                    'baru dikirim ke server saat tombol di atas ditekan.\n'
+                    '• Absen tetap bisa tanpa internet.',
                   ),
                   const SizedBox(height: 8),
                   Text(
