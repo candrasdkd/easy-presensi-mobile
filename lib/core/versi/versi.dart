@@ -55,30 +55,6 @@ class InfoVersi {
       bandingkanVersi(versi, minimal) < 0;
 }
 
-class Perangkat {
-  const Perangkat({
-    required this.idHp,
-    required this.platform,
-    required this.versi,
-    required this.terakhirAktif,
-    this.keterangan,
-  });
-
-  factory Perangkat.dariJson(Map<String, dynamic> j) => Perangkat(
-    idHp: j['id_hp'] as String,
-    platform: j['platform'] as String,
-    versi: j['versi'] as String,
-    keterangan: j['keterangan'] as String?,
-    terakhirAktif: DateTime.parse(j['terakhir_aktif'] as String),
-  );
-
-  final String idHp;
-  final String platform;
-  final String versi;
-  final String? keterangan;
-  final DateTime terakhirAktif;
-}
-
 /// Info versi dari server, disimpan di HP supaya tetap ada saat offline.
 class LayananVersi {
   LayananVersi(this.db);
@@ -123,14 +99,6 @@ class LayananVersi {
         'terakhir_aktif': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (_) {}
-  }
-
-  Future<List<Perangkat>> daftarPerangkat() async {
-    final rows = await supabase
-        .from('perangkat')
-        .select()
-        .order('terakhir_aktif', ascending: false);
-    return [for (final r in rows) Perangkat.dariJson(r)];
   }
 
   /// Jadikan versi HP ini sebagai versi terbaru (setelah rilis).

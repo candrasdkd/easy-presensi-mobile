@@ -262,7 +262,7 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
               ),
             ),
           const SizedBox(height: 8),
-          const DaftarPerangkat(),
+          const KartuVersi(),
           const SizedBox(height: 8),
           Card(
             child: Padding(

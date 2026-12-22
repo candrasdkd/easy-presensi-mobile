@@ -32,15 +32,26 @@ Future<void> bukaUpdate(BuildContext context, InfoVersi info) async {
 Future<void> tampilkanWajibUpdate(BuildContext context, WidgetRef ref) async {
   final info = ref.read(infoVersiProvider).value;
   if (info == null) return;
-  await showDialog<void>(
+  await tampilkanUpdate(context, info);
+}
+
+/// Modal ajakan update. Kata-katanya lebih tegas kalau versi terpasang sudah
+/// di bawah versi minimal.
+Future<void> tampilkanUpdate(BuildContext context, InfoVersi info) {
+  final wajib = info.wajibUpdate();
+  final pesan = wajib
+      ? 'Aplikasi ini versi $versiRilis, sedangkan minimal versi '
+            '${info.minimal}. Update ke versi ${info.terbaru} supaya data '
+            'absen tetap cocok dengan HP lain.'
+      : 'Aplikasi ini versi $versiRilis. Update ke versi ${info.terbaru} '
+            'lewat Play Store.';
+  return showDialog<void>(
     context: context,
     builder: (c) => AlertDialog(
       icon: const Icon(Icons.system_update_rounded),
-      title: const Text('Wajib update dulu'),
+      title: Text(wajib ? 'Wajib update dulu' : 'Versi baru tersedia'),
       content: Text(
-        'Aplikasi ini versi $versiRilis, sedangkan minimal versi '
-        '${info.minimal}. Update ke versi ${info.terbaru} supaya data '
-        'absen tetap cocok dengan HP lain.'
+        '$pesan'
         '${info.catatan == null ? '' : '\n\n${info.catatan}'}',
       ),
       actions: [
@@ -58,6 +69,44 @@ Future<void> tampilkanWajibUpdate(BuildContext context, WidgetRef ref) async {
       ],
     ),
   );
+}
+
+/// Memunculkan modal update kalau versi terpasang lebih lama dari versi
+/// terbaru di server; versi sama = tidak terjadi apa-apa.
+///
+/// Sekali per versi selama app terbuka, dan hanya saat [child] (beranda)
+/// sedang tampil, supaya tidak memotong scan absen.
+class PengingatUpdate extends ConsumerStatefulWidget {
+  const PengingatUpdate({super.key, required this.child});
+  final Widget child;
+
+  @override
+  ConsumerState<PengingatUpdate> createState() => _PengingatUpdateState();
+}
+
+class _PengingatUpdateState extends ConsumerState<PengingatUpdate> {
+  String? _sudahDiingatkan;
+
+  void _ingatkan(InfoVersi info) {
+    if (!mounted || _sudahDiingatkan == info.terbaru) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    _sudahDiingatkan = info.terbaru;
+    tampilkanUpdate(context, info);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = ref.watch(infoVersiProvider).value;
+    // Ikut dibangun ulang saat kembali ke beranda dari halaman lain.
+    final tampil = ModalRoute.isCurrentOf(context) ?? true;
+    if (tampil &&
+        info != null &&
+        info.adaBaru() &&
+        _sudahDiingatkan != info.terbaru) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _ingatkan(info));
+    }
+    return widget.child;
+  }
 }
 
 /// Spanduk di beranda kalau ada versi baru.
@@ -121,27 +170,12 @@ class SpandukVersi extends ConsumerWidget {
   }
 }
 
-/// Daftar HP & browser beserta versinya (dari laporan saat sinkron).
-class DaftarPerangkat extends ConsumerStatefulWidget {
-  const DaftarPerangkat({super.key});
+/// Versi HP ini dibanding versi terbaru di server.
+class KartuVersi extends ConsumerWidget {
+  const KartuVersi({super.key});
 
-  @override
-  ConsumerState<DaftarPerangkat> createState() => _DaftarPerangkatState();
-}
-
-class _DaftarPerangkatState extends ConsumerState<DaftarPerangkat> {
-  late Future<(List<Perangkat>, String)> _muat = _ambil();
-
-  Future<(List<Perangkat>, String)> _ambil() async {
+  Future<void> _terbitkan(BuildContext context, WidgetRef ref) async {
     final layanan = ref.read(layananVersiProvider);
-    await layanan.perbarui();
-    return (
-      await layanan.daftarPerangkat(),
-      await ref.read(databaseProvider).idHp(),
-    );
-  }
-
-  Future<void> _terbitkan() async {
     final ya = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
@@ -162,34 +196,22 @@ class _DaftarPerangkatState extends ConsumerState<DaftarPerangkat> {
         ],
       ),
     );
-    if (ya != true) return;
-    await ref.read(layananVersiProvider).terbitkan();
-    setState(() => _muat = _ambil());
+    if (ya == true) await layanan.terbitkan();
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final teks = Theme.of(context).textTheme;
     final w = Theme.of(context).colorScheme;
     final info = ref.watch(infoVersiProvider).value;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Versi perangkat', style: teks.titleSmall),
-                ),
-                IconButton(
-                  tooltip: 'Muat ulang',
-                  onPressed: () => setState(() => _muat = _ambil()),
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
-            ),
+            Text('Versi aplikasi', style: teks.titleSmall),
+            const SizedBox(height: 6),
             Text(
               'HP ini: $versiRilis · terbaru: ${info?.terbaru ?? '-'}',
               style: teks.bodySmall?.copyWith(color: w.onSurfaceVariant),
@@ -198,93 +220,13 @@ class _DaftarPerangkatState extends ConsumerState<DaftarPerangkat> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: OutlinedButton.icon(
-                  onPressed: _terbitkan,
+                  onPressed: () => _terbitkan(context, ref),
                   icon: const Icon(Icons.campaign_outlined),
                   label: Text('Terbitkan $versiRilis sebagai versi terbaru'),
                 ),
               ),
-            FutureBuilder(
-              future: _muat,
-              builder: (context, snap) {
-                if (snap.hasError) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      'Daftar perangkat butuh internet (dan tabel perangkat '
-                      'di Supabase).',
-                    ),
-                  );
-                }
-                final data = snap.data;
-                if (data == null) {
-                  return const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                final (daftar, idHp) = data;
-                return Column(
-                  children: [
-                    for (final p in daftar)
-                      ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(
-                          p.platform == 'web'
-                              ? Icons.phone_iphone_rounded
-                              : Icons.phone_android_rounded,
-                        ),
-                        title: Text(
-                          '${p.platform == 'web' ? 'Web' : 'Android'}'
-                          '${p.keterangan == null ? '' : ' · ${p.keterangan}'}'
-                          '${p.idHp == idHp ? ' (HP ini)' : ''}',
-                        ),
-                        subtitle: Text(
-                          'Aktif ${_tanggal(p.terakhirAktif)} · '
-                          '${p.idHp.substring(0, p.idHp.length.clamp(0, 12))}',
-                        ),
-                        trailing: _Lencana(
-                          versi: p.versi,
-                          lama:
-                              info != null &&
-                              bandingkanVersi(p.versi, info.terbaru) < 0,
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-String _tanggal(DateTime t) {
-  final l = t.toLocal();
-  final d = DateTime.now().difference(l);
-  if (d.inMinutes < 60) return 'baru saja';
-  if (d.inHours < 24) return '${d.inHours} jam lalu';
-  return '${l.day}/${l.month}/${l.year}';
-}
-
-class _Lencana extends StatelessWidget {
-  const _Lencana({required this.versi, required this.lama});
-  final String versi;
-  final bool lama;
-
-  @override
-  Widget build(BuildContext context) {
-    final warna = lama ? const Color(0xFFD97706) : const Color(0xFF059669);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: warna.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Text(
-        lama ? '$versi · lama' : versi,
-        style: TextStyle(color: warna, fontWeight: FontWeight.w700),
       ),
     );
   }

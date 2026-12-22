@@ -47,7 +47,7 @@ Dibuat dengan Flutter, gratis dijalankan: Supabase free tier untuk server, ML Ki
 | 📊 **Laporan** | Rekap bulanan per jamaah dan per pertemuan, ekspor Excel, bagikan ke WhatsApp/Drive. |
 | 🔗 **EasySabil** | Kirim kehadiran ke absensi web EasySabil per kelompok, tanpa menimpa isian pengurus. |
 | 📶 **Kartu Siap offline** | Dashboard menunjukkan apa yang sudah/belum siap supaya scan jalan tanpa internet. |
-| 🆙 **Satu versi dengan web** | Android & web memakai nomor versi yang sama. Perangkat yang tertinggal diberi tahu, dan terlihat di daftar perangkat. |
+| 🆙 **Satu versi dengan web** | Android & web memakai nomor versi yang sama. Perangkat yang tertinggal diberi tahu untuk update. |
 | 🍏 **iPhone lewat web** | Versi web (PWA) memakai server dan model wajah yang sama: [easy-presensi-web](https://github.com/candrasdkd/easy-presensi-web). |
 | 🔒 **PIN admin** | Menu jamaah, laporan, pengaturan, dan keluar dari mode scan dilindungi PIN. |
 
@@ -284,9 +284,9 @@ Satu nomor versi untuk app Android dan [web](https://github.com/candrasdkd/easy-
 
 - **Tabel `versi_aplikasi`** (satu baris): `versi_terbaru`, `versi_minimal`, `catatan`, `url_android` (opsional).
 - Saat app dibuka (kalau online) dan sesudah sinkron, app mengambil info itu dan menyimpannya di HP.
-  - Versi lebih lama dari `versi_terbaru` → spanduk **"Versi X tersedia"**. Tombol **Update** membuka halaman app di Play Store (atau `url_android` kalau diisi). Web menampilkan tombol **Muat ulang**.
+  - Versi lebih lama dari `versi_terbaru` → modal **"Versi baru tersedia"** saat app dibuka, lalu spanduk **"Versi X tersedia"** di beranda. Versi sama → tidak muncul apa-apa. Tombol **Update** membuka halaman app di Play Store (atau `url_android` kalau diisi). Web menampilkan tombol **Muat ulang**.
   - Versi di bawah `versi_minimal` → spanduk merah **"Wajib update"**, scan dan sinkron dikunci. Naikkan `versi_minimal` hanya kalau format data atau model wajah berubah.
-- **Tabel `perangkat`**: setiap HP/browser melaporkan versinya saat sinkron. Daftarnya ada di **Sinkron → Versi perangkat**, perangkat yang tertinggal ditandai "lama".
+- **Tabel `perangkat`**: setiap HP/browser melaporkan versinya saat sinkron. App hanya mengirim versinya sendiri dan tidak mengambil daftar perangkat lain; daftarnya bisa dilihat di Supabase (Table Editor → `perangkat`).
 - Tombol **Terbitkan X sebagai versi terbaru** (di halaman Sinkron) muncul kalau versi HP ini lebih baru dari yang tercatat di server.
 
 ## Versi web untuk iPhone
