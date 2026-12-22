@@ -12,6 +12,7 @@ import '../laporan/laporan_page.dart';
 import '../pengaturan/pengaturan_page.dart';
 import '../sesi/sesi_page.dart';
 import '../sinkron/sinkron_page.dart';
+import '../versi/versi_ui.dart';
 
 class BerandaPage extends ConsumerWidget {
   const BerandaPage({super.key});
@@ -41,6 +42,7 @@ class BerandaPage extends ConsumerWidget {
           children: [
             const _Header(),
             const SizedBox(height: 20),
+            const SpandukVersi(),
             _KartuSesi(
               sesi: sesi,
               ringkasan: r,
@@ -49,6 +51,11 @@ class BerandaPage extends ConsumerWidget {
             const SizedBox(height: 12),
             if (r != null) ...[
               _KartuSinkron(r: r, onTap: () => buka(() => const SinkronPage())),
+              const SizedBox(height: 12),
+              _KartuOffline(
+                r: r,
+                onSinkron: () => buka(() => const SinkronPage()),
+              ),
               const SizedBox(height: 12),
               IntrinsicHeight(
                 child: Row(
@@ -504,6 +511,164 @@ String _relatif(DateTime? t) {
   if (d.inDays < 7) return '${d.inDays} hari lalu';
   final l = t.toLocal();
   return '${l.day}/${l.month}/${l.year}';
+}
+
+// ---------------------------------------------------------------- Offline
+
+/// Apa saja yang harus sudah ada di HP supaya scan jalan tanpa internet.
+class _KartuOffline extends StatefulWidget {
+  const _KartuOffline({required this.r, required this.onSinkron});
+  final RingkasanBeranda r;
+  final VoidCallback onSinkron;
+
+  @override
+  State<_KartuOffline> createState() => _KartuOfflineState();
+}
+
+class _KartuOfflineState extends State<_KartuOffline> {
+  bool _buka = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final teks = Theme.of(context).textTheme;
+    final w = Theme.of(context).colorScheme;
+    final r = widget.r;
+    final adaData = r.totalJamaah > 0 && r.jamaahBerwajah > 0;
+    final terakhir = r.sinkronTerakhir;
+    final baru =
+        terakhir != null &&
+        DateTime.now().difference(terakhir.toLocal()) < const Duration(days: 1);
+    final siap = adaData;
+    final terbuka = _buka || !siap;
+    const hijau = Color(0xFF059669);
+    const kuning = Color(0xFFD97706);
+
+    final syarat = <(bool, bool, String, String)>[
+      (
+        true,
+        true,
+        'Model pengenal wajah',
+        'Sudah ada di dalam aplikasi, tidak perlu diunduh',
+      ),
+      (
+        adaData,
+        true,
+        'Data jamaah & wajah',
+        adaData
+            ? '${r.totalJamaah} jamaah · ${r.jamaahBerwajah} berwajah tersimpan di HP'
+            : 'Belum ada. Sinkron dulu selagi ada internet',
+      ),
+      (
+        baru,
+        false,
+        'Sinkron hari ini',
+        baru
+            ? 'Data terbaru sudah masuk (${_relatif(terakhir)})'
+            : 'Sinkron sebelum berangkat supaya wajah yang baru didaftarkan ikut',
+      ),
+      (
+        true,
+        false,
+        'Absen tanpa internet',
+        'Tersimpan di HP dan terupload saat sinkron berikutnya',
+      ),
+    ];
+
+    return _Kartu(
+      onTap: () => setState(() => _buka = !_buka),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _IkonBulat(
+                siap ? Icons.wifi_off_rounded : Icons.error_outline_rounded,
+                siap ? hijau : kuning,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      siap ? 'Siap dipakai offline' : 'Belum siap offline',
+                      style: teks.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      siap
+                          ? 'Scan & absen tetap jalan tanpa internet'
+                          : 'Data wajah belum ada di HP ini',
+                      style: teks.bodySmall?.copyWith(
+                        color: w.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              AnimatedRotation(
+                turns: terbuka ? 0.25 : 0,
+                duration: const Duration(milliseconds: 200),
+                child: Icon(Icons.chevron_right, color: w.outline),
+              ),
+            ],
+          ),
+          if (terbuka) ...[
+            const SizedBox(height: 8),
+            for (final (ok, wajib, judul, ket) in syarat)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      ok
+                          ? Icons.check_circle_rounded
+                          : Icons.error_outline_rounded,
+                      size: 20,
+                      color: ok ? hijau : (wajib ? kuning : w.outline),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            wajib ? judul : '$judul (anjuran)',
+                            style: teks.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            ket,
+                            style: teks.bodySmall?.copyWith(
+                              color: w.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (!siap || !baru) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: widget.onSinkron,
+                  icon: const Icon(Icons.cloud_download_rounded),
+                  label: const Text('Sinkron sekarang'),
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------- Angka

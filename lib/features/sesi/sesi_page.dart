@@ -10,6 +10,7 @@ import '../../core/format.dart';
 import '../../core/supabase_client.dart';
 import '../../core/ui/komponen.dart';
 import '../auth/minta_pin.dart';
+import '../versi/versi_ui.dart';
 import 'absensi_scan_page.dart';
 
 final sesiProvider = StreamProvider.family<SesiRow?, String>(
@@ -23,6 +24,10 @@ final kehadiranProvider = StreamProvider.family<List<KehadiranJamaah>, String>(
 /// Buka sesi hari ini (atau lanjutkan yang sudah terbuka), lalu masuk
 /// ke halaman sesi.
 Future<void> bukaHalamanSesi(BuildContext context, WidgetRef ref) async {
+  if (ref.read(infoVersiProvider).value?.wajibUpdate() ?? false) {
+    await tampilkanWajibUpdate(context, ref);
+    return;
+  }
   final db = ref.read(databaseProvider);
   final terbuka = ref.read(sesiTerbukaProvider).value;
   final hariIni = formatTanggal(DateTime.now());

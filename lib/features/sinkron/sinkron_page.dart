@@ -8,6 +8,7 @@ import '../../core/format.dart';
 import '../../core/sinkron/server_sinkron.dart';
 import '../../core/sinkron/sinkron.dart';
 import '../../core/supabase_client.dart';
+import '../versi/versi_ui.dart';
 
 String pesanGalatSinkron(Object e) {
   if (e is PostgrestException) {
@@ -57,6 +58,10 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
   HasilSinkron? _hasil;
 
   Future<void> _sinkron() async {
+    if (ref.read(infoVersiProvider).value?.wajibUpdate() ?? false) {
+      await tampilkanWajibUpdate(context, ref);
+      return;
+    }
     setState(() {
       _jalan = true;
       _galat = null;
@@ -73,6 +78,7 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
               if (mounted) setState(() => _kabar = k);
             },
           );
+      await ref.read(layananVersiProvider).perbarui();
       if (!mounted) return;
       HapticFeedback.mediumImpact();
       setState(() => _hasil = hasil);
@@ -216,6 +222,8 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                 ),
               ),
             ),
+          const SizedBox(height: 8),
+          const DaftarPerangkat(),
           const SizedBox(height: 8),
           Card(
             child: Padding(

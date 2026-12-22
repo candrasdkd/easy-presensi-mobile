@@ -8,6 +8,7 @@ import '../../core/db/jamaah_db.dart';
 import '../../core/layar.dart';
 import '../../core/security/pin.dart';
 import '../../core/supabase_client.dart';
+import '../../core/versi/versi.dart';
 import '../easysabil/easysabil_ui.dart';
 import '../sinkron/sinkron_page.dart';
 import '../uji_scan/uji_scan_page.dart';
@@ -224,7 +225,9 @@ class PengaturanPage extends ConsumerWidget {
                   ListTile(
                     leading: const Icon(Icons.info_outline),
                     title: const Text('Absensi Pengajian'),
-                    subtitle: Text('Versi ${versi ?? '-'}'),
+                    subtitle: Text(
+                      'Versi $versiRilis${versi != null && versi != versiRilis ? ' ($versi)' : ''}',
+                    ),
                   ),
                   const Divider(height: 1, indent: 56),
                   const ListTile(

@@ -6,6 +6,7 @@ import '../core/db/app_database.dart';
 import '../core/easysabil/layanan_easysabil.dart';
 import '../core/security/pin.dart';
 import '../core/supabase_client.dart';
+import '../core/versi/versi.dart';
 
 final databaseProvider = Provider<AppDatabase>((ref) {
   final db = AppDatabase();
@@ -86,6 +87,20 @@ final wajibKedipProvider = StreamProvider<bool>(
       .watch(databaseProvider)
       .pantauPengaturan(KunciPengaturan.wajibKedip)
       .map((v) => v == '1'),
+);
+
+final layananVersiProvider = Provider<LayananVersi>(
+  (ref) => LayananVersi(ref.watch(databaseProvider)),
+);
+
+/// Info versi terakhir dari server (tersimpan di HP, jadi ada saat offline).
+final infoVersiProvider = StreamProvider<InfoVersi?>(
+  (ref) => ref.watch(layananVersiProvider).pantau(),
+);
+
+/// Cek versi sekali saat app dibuka (diam kalau offline).
+final cekVersiAwalProvider = FutureProvider<void>(
+  (ref) => ref.read(layananVersiProvider).perbarui(),
 );
 
 final layananEasySabilProvider = Provider<LayananEasySabil>(
