@@ -347,7 +347,7 @@ class _SesiPageState extends ConsumerState<SesiPage> {
           SliverPersistentHeader(
             pinned: true,
             delegate: HeaderTetap(
-              tinggi: 112,
+              tinggi: 116,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
                 child: Column(

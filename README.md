@@ -310,17 +310,26 @@ Di iPhone: buka alamat web di **Safari → Bagikan → Tambah ke Layar Utama**, 
 
 ## Rilis
 
-Satu perintah menaikkan versi Android **dan** web, menjalankan tes keduanya, lalu build AAB (Play Store) dan APK (uji di HP):
+Satu perintah menaikkan versi Android **dan** web secara otomatis, menjalankan tes keduanya, lalu build AAB (Play Store) dan APK (uji di HP):
 
 ```bash
-scripts/rilis.sh 1.2.0          # WEB_DIR=... kalau repo web tidak di ../easy-presensi-web
+scripts/rilis.sh              # 1.1.0 → 1.1.1  perbaikan kecil (bawaan)
+scripts/rilis.sh minor        # 1.1.0 → 1.2.0  fitur baru
+scripts/rilis.sh major        # 1.1.0 → 2.0.0  perubahan besar
+scripts/rilis.sh 1.4.2        # versi tertentu
+scripts/rilis.sh minor --coba # lihat versi berikutnya tanpa mengubah apa pun
 ```
+
+- Kode build (`versionCode` Play Store) selalu naik 1, jadi tidak pernah bentrok dengan upload sebelumnya.
+- Tes dijalankan **sebelum** versi dinaikkan; kalau tes gagal, versi tidak berubah.
+- Versi baru harus lebih tinggi dari versi sekarang. Kalau versi Android dan web sempat berbeda, keduanya disamakan.
+- `WEB_DIR=...` kalau repo web tidak di `../easy-presensi-web`.
 
 Setelah itu:
 
 1. Commit & push kedua repo. Web langsung tayang di Vercel.
 2. Upload `build/app/outputs/bundle/release/app-release.aab` ke Play Console, tunggu sampai tayang.
-3. Buka app versi baru → **Sinkron → Terbitkan 1.2.0 sebagai versi terbaru**. Jangan sebelum tayang di Play Store, supaya tombol Update tidak membuka versi lama.
+3. Buka app versi baru → **Sinkron → Terbitkan &lt;versi&gt; sebagai versi terbaru**. Jangan sebelum tayang di Play Store, supaya tombol Update tidak membuka versi lama.
 
 ### Kunci tanda tangan
 
@@ -375,7 +384,7 @@ lib/
    ├─ sinkron/  laporan/  pengaturan/  easysabil/  uji_scan/  versi/
 android/app/src/main/kotlin/…/MainActivity.kt   # kanal layar tetap nyala, pemilih & bagikan file
 assets/models/          # mobilefacenet.tflite + SUMBER.md
-scripts/rilis.sh        # naikkan versi Android + web, tes, build AAB & APK
+scripts/rilis.sh        # naikkan versi Android + web otomatis, tes, build AAB & APK
 supabase/migrations/    # SQL server, jalankan berurutan
 test/                   # unit test + uji emulator EasySabil
 ```

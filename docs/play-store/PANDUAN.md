@@ -13,7 +13,7 @@ Semua bahan untuk Play Console ada di folder ini. Urutannya:
 | --- | --- |
 | `ikon-512.png` | App icon (512 × 512) |
 | `feature-graphic-1024x500.png` | Feature graphic |
-| Screenshot | Ambil sendiri, lihat [Screenshot](#screenshot) |
+| `screenshot/1-beranda.png` … `5-jamaah.png` | Phone screenshots (1080 × 1920), urut 1–5 |
 
 Kebijakan privasi: **https://easy-presensi-web.vercel.app/privasi.html**
 
@@ -44,7 +44,7 @@ keyPassword=PASSWORD
 fvm flutter build appbundle --release --dart-define-from-file=env.json
 ```
 
-Hasil: `build/app/outputs/bundle/release/app-release.aab`. Untuk rilis berikutnya pakai `scripts/rilis.sh x.y.z` (menaikkan versi Android + web sekaligus).
+Hasil: `build/app/outputs/bundle/release/app-release.aab`. Untuk rilis berikutnya cukup `scripts/rilis.sh` (versi naik otomatis, misalnya 1.1.0 → 1.1.1, untuk Android + web sekaligus; `minor`/`major` untuk lompatan lebih besar).
 
 > Sudah dicek: targetSdk 36, semua library native lolos syarat halaman memori 16 KB, izin hanya **Internet** dan **Kamera**.
 
@@ -174,18 +174,23 @@ Aplikasi ini khusus untuk pengurus. Akun pengurus dibuat oleh pengelola pengajia
 
 ### Screenshot
 
-Minimal **2 screenshot HP** (rasio 9:16, sisi 320–3840 px). Saran urutan:
-1. Beranda (kartu sesi + Siap offline)
-2. Mode scan saat wajah dikenali ("Hadir")
-3. Layar idle "Klik Untuk Absensi"
-4. Laporan / rekap
+Sudah tersedia di `screenshot/` (1080 × 1920, rasio 9:16), upload ke **Phone screenshots** sesuai urutan:
 
-> ⚠️ **Jangan pakai data jamaah asli** di screenshot (nama orang tampil publik). Ambil dari HP yang berisi data contoh, atau samarkan namanya.
+| File | Judul |
+| --- | --- |
+| `1-beranda.png` | Pantau kehadiran hari ini |
+| `2-idle.png` | Cukup berdiri di depan kamera |
+| `3-sesi.png` | Scan wajah atau absen manual |
+| `4-laporan.png` | Rekap bulanan & ekspor Excel |
+| `5-jamaah.png` | Kelola jamaah & wajah terdaftar |
 
-Ambil dari HP lewat USB/wireless debugging:
+Semua nama di screenshot **fiktif**, diambil dari mode demo:
+
 ```bash
-adb exec-out screencap -p > layar-1.png
+fvm flutter run -t lib/main_demo.dart --dart-define-from-file=env.json   # emulator
 ```
+
+Mode demo melewati login, memakai database terpisah berisi 24 jamaah fiktif, PIN `123456`. Tablet screenshot tidak wajib.
 
 ## 6. Rilis
 
