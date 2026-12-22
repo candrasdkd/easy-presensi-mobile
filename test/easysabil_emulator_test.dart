@@ -152,7 +152,11 @@ void main() {
         );
       }
 
-      final layanan = LayananEasySabil(db, alamat: alamat);
+      final layanan = LayananEasySabil(
+        db,
+        alamat: alamat,
+        token: TokenMemori(),
+      );
 
       // Akun belum disetujui ditolak saat login.
       await expectLater(
