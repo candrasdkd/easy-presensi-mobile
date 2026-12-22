@@ -7,6 +7,7 @@ import '../../core/db/app_database.dart';
 import '../../core/db/jamaah_db.dart';
 import '../../core/face/face_embedder.dart';
 import '../../core/face/face_scan_controller.dart';
+import '../wajah/baris_pratinjau.dart';
 import 'scan_wajah_jamaah.dart';
 
 /// Tambah ([idJamaah] null) atau ubah jamaah, termasuk data wajahnya.
@@ -396,21 +397,11 @@ class _KartuWajah extends StatelessWidget {
               )
             else ...[
               if (wajahBaru != null) ...[
-                Row(
-                  children: [
-                    for (final s in wajahBaru!)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(10),
-                          child: Image.memory(
-                            s.pratinjauJpg,
-                            width: 56,
-                            height: 56,
-                          ),
-                        ),
-                      ),
-                  ],
+                BarisPratinjau(
+                  [for (final s in wajahBaru!) s.pratinjauJpg],
+                  ukuran: 56,
+                  jarak: 8,
+                  tengah: false,
                 ),
                 const SizedBox(height: 8),
                 Text(
