@@ -7,10 +7,15 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
+    <!-- Tanpa backup: database berisi sidik wajah jamaah & ID HP (lihat
+         res/xml/data_extraction_rules.xml). allowBackup untuk Android ≤ 11,
+         dataExtractionRules untuk Android 12+ (termasuk pindah HP). -->
     <application
         android:label="Absensi Pengajian"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"
