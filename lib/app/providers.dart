@@ -1,0 +1,98 @@
+import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../core/db/app_database.dart';
+import '../core/easysabil/layanan_easysabil.dart';
+import '../core/security/pin.dart';
+import '../core/supabase_client.dart';
+
+final databaseProvider = Provider<AppDatabase>((ref) {
+  final db = AppDatabase();
+  ref.onDispose(db.close);
+  return db;
+});
+
+final pinServiceProvider = Provider<PinService>(
+  (ref) => PinService(ref.watch(databaseProvider)),
+);
+
+/// Sesi login Supabase. Tersimpan di HP, jadi tetap ada saat offline.
+final sessionProvider = StreamProvider<Session?>((ref) async* {
+  final auth = supabase.auth;
+  yield auth.currentSession;
+  await for (final state in auth.onAuthStateChange) {
+    yield state.session;
+  }
+});
+
+final pinSudahDiaturProvider = FutureProvider<bool>(
+  (ref) => ref.watch(pinServiceProvider).sudahDiatur(),
+);
+
+final sesiTerbukaProvider = StreamProvider<SesiRow?>(
+  (ref) => ref.watch(databaseProvider).pantauSesiTerbuka(),
+);
+
+class RingkasanBeranda {
+  const RingkasanBeranda({
+    required this.idHp,
+    required this.hadirHariIni,
+    required this.belumUpload,
+    required this.sinkronTerakhir,
+    required this.totalJamaah,
+    required this.jamaahBerwajah,
+    required this.riwayat,
+  });
+
+  final String idHp;
+  final int hadirHariIni;
+  final int belumUpload;
+  final DateTime? sinkronTerakhir;
+  final int totalJamaah;
+  final int jamaahBerwajah;
+
+  /// (tanggal, hadir) pertemuan terakhir, lama → baru.
+  final List<(String, int)> riwayat;
+}
+
+/// Berdetak setiap kali tabel jamaah/wajah/sesi/absensi berubah.
+final _perubahanDataProvider = StreamProvider<void>((ref) {
+  final db = ref.watch(databaseProvider);
+  return db.tableUpdates(
+    TableUpdateQuery.onAllTables([db.jamaah, db.wajah, db.sesi, db.absensi]),
+  );
+});
+
+final ringkasanBerandaProvider = FutureProvider<RingkasanBeranda>((ref) async {
+  ref.watch(_perubahanDataProvider);
+  final db = ref.watch(databaseProvider);
+  final sync = await db.bacaPengaturan(KunciPengaturan.lastSyncAt);
+  final (total, berwajah) = await db.jumlahJamaahDanWajah();
+  return RingkasanBeranda(
+    totalJamaah: total,
+    jamaahBerwajah: berwajah,
+    riwayat: await db.riwayatHadir(6),
+    idHp: await db.idHp(),
+    hadirHariIni: await db.jumlahHadir(formatTanggal(DateTime.now())),
+    belumUpload: await db.jumlahBelumUpload(),
+    sinkronTerakhir: sync == null ? null : DateTime.tryParse(sync),
+  );
+});
+
+/// Apakah scan wajah mewajibkan kedip (anti foto). Default: tidak.
+final wajibKedipProvider = StreamProvider<bool>(
+  (ref) => ref
+      .watch(databaseProvider)
+      .pantauPengaturan(KunciPengaturan.wajibKedip)
+      .map((v) => v == '1'),
+);
+
+final layananEasySabilProvider = Provider<LayananEasySabil>(
+  (ref) => LayananEasySabil(ref.watch(databaseProvider)),
+);
+
+/// Email akun EasySabil yang login di HP ini (null = belum).
+final emailEasySabilProvider = StreamProvider<String?>(
+  (ref) => ref.watch(layananEasySabilProvider).pantauEmail(),
+);

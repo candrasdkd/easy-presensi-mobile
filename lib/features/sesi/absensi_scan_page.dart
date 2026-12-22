@@ -1,0 +1,565 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../app/providers.dart';
+import '../../core/db/app_database.dart';
+import '../../core/db/jamaah_db.dart';
+import '../../core/db/sesi_db.dart';
+import '../../core/face/face_detector.dart';
+import '../../core/face/face_embedder.dart';
+import '../../core/face/face_matcher.dart';
+import '../../core/face/face_scan_controller.dart';
+import '../../core/face/liveness.dart';
+import '../../core/face/widgets/kamera_wajah_view.dart';
+import '../../core/format.dart';
+import '../../core/layar.dart';
+import '../auth/minta_pin.dart';
+import 'sesi_page.dart';
+
+enum _JenisHasil { hadir, sudah, ragu, tidakDikenal }
+
+class _Hasil {
+  const _Hasil(this.jenis, this.judul, this.sub);
+  final _JenisHasil jenis;
+  final String judul;
+  final String sub;
+}
+
+/// Mode scan absensi: kamera menyala terus, setiap jamaah yang lewat
+/// dicatat otomatis. Keluar dari layar ini perlu PIN admin.
+class AbsensiScanPage extends ConsumerStatefulWidget {
+  const AbsensiScanPage({super.key, required this.sesi});
+  final SesiRow sesi;
+
+  @override
+  ConsumerState<AbsensiScanPage> createState() => _AbsensiScanPageState();
+}
+
+class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
+  /// Hasil tampil minimal selama ini, lalu scan berikutnya boleh mulai
+  /// begitu wajah meninggalkan bingkai.
+  static const _tampilMinimal = Duration(milliseconds: 1500);
+
+  /// Kalau orang berikutnya langsung masuk tanpa jeda, tetap lanjut.
+  static const _tampilMaksimal = Duration(milliseconds: 4000);
+
+  /// Tanpa wajah selama ini → kamera dimatikan, tampil tombol "Klik Untuk
+  /// Absensi". Layar tetap menyala.
+  /// Null = kamera tidak pernah istirahat.
+  Duration? _batasIdle = const Duration(seconds: 30);
+
+  late final FaceScanController _kamera;
+  final _kedip = DetektorKedip();
+  bool _wajibKedip = false;
+  int _stabil = 0;
+
+  List<SampelWajah> _sampel = const [];
+  Map<String, String> _nama = const {};
+  FaceMatcher _matcher = FaceMatcher();
+  GabungFrame _gabung = GabungFrame(FaceMatcher());
+  bool _memuat = true;
+
+  String _arahan = 'Berdiri di depan kamera';
+  StatusBingkai _status = StatusBingkai.mencari;
+  _Hasil? _hasil;
+  DateTime? _waktuHasil;
+  bool _keluar = false;
+
+  bool _idle = false;
+  bool _menyalakan = false;
+  DateTime _aktifTerakhir = DateTime.now();
+  Timer? _pemantauIdle;
+
+  AppDatabase get _db => ref.read(databaseProvider);
+
+  @override
+  void initState() {
+    super.initState();
+    layarTetapNyala(true);
+    _kamera = FaceScanController(saatFrame: _saatFrame, saatSidik: _saatSidik)
+      ..jeda();
+    _siapkan();
+  }
+
+  Future<void> _siapkan() async {
+    final db = _db;
+    final ambang = await db.ambangSkor();
+    final selisih = await db.selisihSkor();
+    final idle = await db.batasIdleDetik();
+    _batasIdle = idle <= 0 ? null : Duration(seconds: idle);
+    final wajibKedip = await db.wajibKedip();
+    final sampel = await db.semuaSampelWajah(
+      versiModel: FaceEmbedder.versiModel,
+    );
+    final daftar = await db.pantauKehadiran(widget.sesi.tanggal).first;
+    if (!mounted) return;
+    setState(() {
+      _matcher = FaceMatcher(ambang: ambang, selisihMinimal: selisih);
+      _gabung = GabungFrame(_matcher);
+      _wajibKedip = wajibKedip;
+      _sampel = sampel;
+      _nama = {for (final k in daftar) k.jamaah.id: k.jamaah.namaTampil};
+      _memuat = false;
+    });
+    await _kamera.mulai();
+    _kamera.lanjut();
+    _aktifTerakhir = DateTime.now();
+    _pemantauIdle = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _cekIdle(),
+    );
+  }
+
+  void _cekIdle() {
+    if (!mounted || _idle || _menyalakan || _memuat || _hasil != null) return;
+    final batas = _batasIdle;
+    if (batas == null) return;
+    if (DateTime.now().difference(_aktifTerakhir) < batas) return;
+    _kedip.reset();
+    _stabil = 0;
+    setState(() => _idle = true);
+    _kamera.matikanKamera();
+  }
+
+  Future<void> _bangunkan() async {
+    if (!_idle || _menyalakan) return;
+    HapticFeedback.selectionClick();
+    layarTetapNyala(true);
+    setState(() {
+      _idle = false;
+      _menyalakan = true;
+      _arahan = 'Berdiri di depan kamera';
+      _status = StatusBingkai.mencari;
+    });
+    await _kamera.mulai();
+    if (!mounted) return;
+    _kamera.lanjut();
+    _aktifTerakhir = DateTime.now();
+    setState(() => _menyalakan = false);
+  }
+
+  @override
+  void dispose() {
+    _pemantauIdle?.cancel();
+    layarTetapNyala(false);
+    _kamera.dispose();
+    super.dispose();
+  }
+
+  void _ubah(String arahan, StatusBingkai status) {
+    if (!mounted || (arahan == _arahan && status == _status)) return;
+    setState(() {
+      _arahan = arahan;
+      _status = status;
+    });
+  }
+
+  void _siapBerikutnya() {
+    _kedip.reset();
+    _gabung.reset();
+    _stabil = 0;
+    setState(() {
+      _hasil = null;
+      _waktuHasil = null;
+      _arahan = 'Berdiri di depan kamera';
+      _status = StatusBingkai.mencari;
+    });
+  }
+
+  bool _saatFrame(InfoWajah info) {
+    if (info.masalah != MasalahWajah.tidakAda) _aktifTerakhir = DateTime.now();
+    // Sedang menampilkan hasil: tunggu wajah pergi (atau waktu habis).
+    if (_waktuHasil != null) {
+      final lama = DateTime.now().difference(_waktuHasil!);
+      final pergi = info.masalah == MasalahWajah.tidakAda;
+      if ((pergi && lama >= _tampilMinimal) || lama >= _tampilMaksimal) {
+        _siapBerikutnya();
+      }
+      return false;
+    }
+
+    if (!info.layak) {
+      _stabil = 0;
+      if (info.masalah == MasalahWajah.tidakAda) {
+        _kedip.reset();
+        _gabung.reset();
+      }
+      _ubah(
+        pesanMasalah(info.masalah!),
+        info.masalah == MasalahWajah.tidakAda
+            ? StatusBingkai.mencari
+            : StatusBingkai.sesuaikan,
+      );
+      return false;
+    }
+
+    if (_wajibKedip && !_kedip.lulus) {
+      final t = _kedip.proses(info.mataKiri, info.mataKanan);
+      if (t == TahapKedip.gagal) _kedip.reset();
+      if (!_kedip.lulus) {
+        _ubah('Kedipkan mata', StatusBingkai.pas);
+        return false;
+      }
+    }
+
+    if (info.yaw.abs() > 12 || !info.mataTerbuka) {
+      _stabil = 0;
+      _ubah(
+        info.mataTerbuka ? 'Lihat lurus ke kamera' : 'Buka mata',
+        StatusBingkai.sesuaikan,
+      );
+      return false;
+    }
+    // Sedang mengumpulkan frame berikutnya dari orang yang sama.
+    if (_gabung.sedangMengumpulkan) {
+      _ubah('Tahan…', StatusBingkai.pas);
+      return true;
+    }
+    _stabil++;
+    _ubah('Tahan…', StatusBingkai.pas);
+    // Tanpa kedip, tahan sedikit lebih lama supaya bukan wajah yang lewat.
+    if (_stabil < (_wajibKedip ? 2 : 3)) return false;
+    _stabil = 0;
+    return true;
+  }
+
+  Future<void> _saatSidik(SidikWajah sidik) async {
+    _aktifTerakhir = DateTime.now();
+    final gabungan = _gabung.tambah(sidik.embedding, _sampel);
+    if (gabungan == null) {
+      // Belum yakin dari frame ini: ambil frame berikutnya.
+      _kamera.lanjut();
+      return;
+    }
+    final (cocok, sidikTerpakai) = gabungan;
+    _Hasil hasil;
+    switch (cocok.status) {
+      case StatusCocok.hadir:
+        final id = cocok.terbaik!.idJamaah;
+        final nama = _nama[id] ?? 'Jamaah';
+        final h = await _db.absen(
+          widget.sesi,
+          id,
+          cara: 'wajah',
+          skor: cocok.terbaik!.skor,
+        );
+        if (h is AbsenTercatat && layakDipelajari(cocok, _matcher)) {
+          unawaited(_belajar(id, sidikTerpakai));
+        }
+        hasil = switch (h) {
+          AbsenTercatat(:final absen) => _Hasil(
+            _JenisHasil.hadir,
+            nama,
+            'Hadir · ${formatJam(absen.jamMasuk)}',
+          ),
+          SudahAbsen(:final absen) => _Hasil(
+            _JenisHasil.sudah,
+            nama,
+            'Sudah absen tadi jam ${formatJam(absen.jamMasuk)}',
+          ),
+        };
+      case StatusCocok.ragu:
+        hasil = const _Hasil(
+          _JenisHasil.ragu,
+          'Kurang yakin',
+          'Mundur sedikit, lalu coba lagi',
+        );
+      case StatusCocok.tidakDikenali:
+        hasil = const _Hasil(
+          _JenisHasil.tidakDikenal,
+          'Wajah tidak dikenali',
+          'Minta absen manual ke pengurus',
+        );
+    }
+    if (!mounted) return;
+
+    hasil.jenis == _JenisHasil.hadir
+        ? HapticFeedback.mediumImpact()
+        : HapticFeedback.heavyImpact();
+    if (hasil.jenis == _JenisHasil.hadir) {
+      SystemSound.play(SystemSoundType.click);
+    }
+    final ok =
+        hasil.jenis == _JenisHasil.hadir || hasil.jenis == _JenisHasil.sudah;
+    setState(() {
+      _hasil = hasil;
+      _waktuHasil = DateTime.now();
+      _arahan = ok ? 'Terima kasih' : 'Coba lagi';
+      _status = ok ? StatusBingkai.berhasil : StatusBingkai.gagal;
+    });
+    // "Kurang yakin" boleh langsung dicoba lagi oleh orang yang sama.
+    if (hasil.jenis == _JenisHasil.ragu) {
+      _waktuHasil = DateTime.now().subtract(_tampilMaksimal - _tampilMinimal);
+    }
+    _kamera.lanjut();
+  }
+
+  /// Simpan sidik scan yang sangat yakin sebagai sampel otomatis, lalu
+  /// muat ulang sampel supaya langsung terpakai di scan berikutnya.
+  Future<void> _belajar(String idJamaah, Float32List sidik) async {
+    try {
+      final baru = await _db.belajarSampelWajah(
+        idJamaah,
+        sidik,
+        versiModel: FaceEmbedder.versiModel,
+      );
+      if (!baru || !mounted) return;
+      final sampel = await _db.semuaSampelWajah(
+        versiModel: FaceEmbedder.versiModel,
+      );
+      if (mounted) _sampel = sampel;
+    } catch (e) {
+      debugPrint('Gagal menyimpan sampel otomatis: $e');
+    }
+  }
+
+  Future<void> _cobaKeluar() async {
+    if (_keluar) return;
+    final ok = await mintaPin(
+      context,
+      ref,
+      judul: 'Keluar dari mode scan?',
+      keterangan: 'Hanya pengurus yang boleh keluar.',
+    );
+    if (!ok || !mounted) return;
+    _keluar = true;
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final daftar = ref.watch(kehadiranProvider(widget.sesi.tanggal)).value;
+    final hadir = daftar?.where((k) => k.hadir).length ?? 0;
+    final total = daftar?.where((k) => !k.jamaah.deleted).length ?? 0;
+
+    return PopScope(
+      canPop: _keluar,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _cobaKeluar();
+      },
+      child: _idle
+          ? _LayarIdle(
+              tanggal: formatTanggalTeks(widget.sesi.tanggal),
+              hadir: hadir,
+              total: total,
+              onTap: _bangunkan,
+            )
+          : KameraWajahView(
+              controller: _kamera,
+              status: _status,
+              progres: _hasil == null ? 0 : 1,
+              atas: ArahanAtas(
+                judul: 'Absensi · ${formatTanggalTeks(widget.sesi.tanggal)}',
+                arahan: _memuat ? 'Menyiapkan…' : _arahan,
+                subjudul: '$hadir dari $total hadir',
+              ),
+              bawah: _hasil == null
+                  ? const SizedBox(height: 48)
+                  : _KartuHasil(_hasil!),
+            ),
+    );
+  }
+}
+
+class _KartuHasil extends StatelessWidget {
+  const _KartuHasil(this.hasil);
+  final _Hasil hasil;
+
+  @override
+  Widget build(BuildContext context) {
+    final (ikon, warna) = switch (hasil.jenis) {
+      _JenisHasil.hadir => (
+        Icons.check_circle,
+        warnaBingkai(StatusBingkai.berhasil),
+      ),
+      _JenisHasil.sudah => (Icons.info, const Color(0xFF60A5FA)),
+      _JenisHasil.ragu => (Icons.help, warnaBingkai(StatusBingkai.sesuaikan)),
+      _JenisHasil.tidakDikenal => (
+        Icons.cancel,
+        warnaBingkai(StatusBingkai.gagal),
+      ),
+    };
+    final teks = Theme.of(context).textTheme;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0.85, end: 1),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutBack,
+      builder: (_, s, child) => Transform.scale(scale: s, child: child),
+      child: Container(
+        margin: const EdgeInsets.all(16),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surface,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: warna, width: 3),
+        ),
+        child: Row(
+          children: [
+            Icon(ikon, color: warna, size: 64),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    hasil.judul,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: teks.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(hasil.sub, style: teks.titleMedium),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Layar saat kamera istirahat: jam, jumlah hadir, dan tombol besar.
+/// Seluruh layar bisa diketuk.
+class _LayarIdle extends StatefulWidget {
+  const _LayarIdle({
+    required this.tanggal,
+    required this.hadir,
+    required this.total,
+    required this.onTap,
+  });
+
+  final String tanggal;
+  final int hadir;
+  final int total;
+  final VoidCallback onTap;
+
+  @override
+  State<_LayarIdle> createState() => _LayarIdleState();
+}
+
+class _LayarIdleState extends State<_LayarIdle>
+    with SingleTickerProviderStateMixin {
+  late final _denyut = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  )..repeat(reverse: true);
+  late final Timer _detik;
+  DateTime _sekarang = DateTime.now();
+
+  @override
+  void initState() {
+    super.initState();
+    _detik = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => setState(() => _sekarang = DateTime.now()),
+    );
+  }
+
+  @override
+  void dispose() {
+    _detik.cancel();
+    _denyut.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final w = Theme.of(context).colorScheme;
+    final teks = Theme.of(context).textTheme;
+    const putih = Colors.white;
+    return Scaffold(
+      backgroundColor: const Color(0xFF0B1F17),
+      body: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              children: [
+                const SizedBox(height: 24),
+                Text(
+                  formatJam(_sekarang),
+                  style: teks.displayLarge?.copyWith(
+                    color: putih,
+                    fontWeight: FontWeight.w300,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  widget.tanggal,
+                  style: teks.titleMedium?.copyWith(
+                    color: putih.withValues(alpha: 0.7),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: putih.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${widget.hadir} dari ${widget.total} hadir',
+                    style: teks.titleSmall?.copyWith(color: putih),
+                  ),
+                ),
+                const Spacer(),
+                ScaleTransition(
+                  scale: Tween(begin: 0.96, end: 1.04).animate(
+                    CurvedAnimation(parent: _denyut, curve: Curves.easeInOut),
+                  ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: widget.onTap,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: w.primaryContainer,
+                        foregroundColor: w.onPrimaryContainer,
+                        padding: const EdgeInsets.symmetric(vertical: 36),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(32),
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          const Icon(Icons.face_retouching_natural, size: 72),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Klik Untuk Absensi',
+                            style: teks.headlineSmall?.copyWith(
+                              color: w.onPrimaryContainer,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Kamera istirahat supaya hemat baterai',
+                  style: teks.bodySmall?.copyWith(
+                    color: putih.withValues(alpha: 0.5),
+                  ),
+                ),
+                const Spacer(),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
