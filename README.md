@@ -23,8 +23,11 @@ Dibuat dengan Flutter, gratis dijalankan: Supabase free tier untuk server, ML Ki
   - [Laporan & ekspor Excel](#laporan--ekspor-excel)
   - [Kirim ke EasySabil](#kirim-ke-easysabil)
   - [Pengaturan](#pengaturan)
+  - [Siap offline](#siap-offline)
+  - [Versi & update](#versi--update)
+- [Versi web untuk iPhone](#versi-web-untuk-iphone)
 - [Privasi & keamanan](#privasi--keamanan)
-- [Rilis APK](#rilis-apk)
+- [Rilis](#rilis)
 - [Pengembangan](#pengembangan)
 - [Pemecahan masalah](#pemecahan-masalah)
 - [Atribusi](#atribusi)
@@ -43,6 +46,9 @@ Dibuat dengan Flutter, gratis dijalankan: Supabase free tier untuk server, ML Ki
 | 🔋 **Hemat baterai** | Layar tetap menyala selama sesi, kamera istirahat otomatis kalau tidak ada wajah. |
 | 📊 **Laporan** | Rekap bulanan per jamaah dan per pertemuan, ekspor Excel, bagikan ke WhatsApp/Drive. |
 | 🔗 **EasySabil** | Kirim kehadiran ke absensi web EasySabil per kelompok, tanpa menimpa isian pengurus. |
+| 📶 **Kartu Siap offline** | Dashboard menunjukkan apa yang sudah/belum siap supaya scan jalan tanpa internet. |
+| 🆙 **Satu versi dengan web** | Android & web memakai nomor versi yang sama. Perangkat yang tertinggal diberi tahu, dan terlihat di daftar perangkat. |
+| 🍏 **iPhone lewat web** | Versi web (PWA) memakai server dan model wajah yang sama: [easy-presensi-web](https://github.com/candrasdkd/easy-presensi-web). |
 | 🔒 **PIN admin** | Menu jamaah, laporan, pengaturan, dan keluar dari mode scan dilindungi PIN. |
 
 ## Cara kerja
@@ -104,6 +110,7 @@ flowchart LR
    | `20261222010000_jamaah_id_sensus.sql` | Kolom ID sensus (unik) |
    | `20261222020000_jamaah_nama_panggilan.sql` | Kolom nama panggilan |
    | `20261222030000_wajah_sumber.sql` | Asal sampel wajah (`daftar` / `otomatis`) |
+   | `20261222040000_versi_perangkat.sql` | Tabel `versi_aplikasi` (versi terbaru & minimal) dan `perangkat` (versi tiap HP/browser) |
 
    Semua file aman dijalankan ulang (`if not exists`).
 3. **Authentication → Sign In / Providers**: matikan *Allow new users to sign up*.
@@ -258,6 +265,38 @@ Menu **Pengaturan** (pakai PIN), tersimpan per HP:
 
 ---
 
+### Siap offline
+
+Kartu **Siap offline** di dashboard (ketuk untuk melihat rincian):
+
+| Syarat | Wajib? | Keterangan |
+| --- | --- | --- |
+| Model pengenal wajah | ✅ selalu siap | ML Kit (versi *bundled*) dan MobileFaceNet ikut di dalam APK, tidak perlu diunduh. |
+| Data jamaah & wajah | wajib | Minimal satu kali sinkron. Kalau belum ada, kartu kuning dan tombol **Sinkron sekarang** muncul. |
+| Sinkron hari ini | anjuran | Supaya wajah yang baru didaftarkan di HP lain ikut dikenali. |
+| Absen tanpa internet | ✅ | Tersimpan di HP, terupload saat sinkron berikutnya. |
+
+Login Supabase dan PIN tersimpan di HP, jadi aplikasi tetap bisa dibuka tanpa internet.
+
+### Versi & update
+
+Satu nomor versi untuk app Android dan [web](https://github.com/candrasdkd/easy-presensi-web) (`lib/core/versi/versi_lokal.dart` dan `package.json` web, diubah oleh `scripts/rilis.sh`).
+
+- **Tabel `versi_aplikasi`** (satu baris): `versi_terbaru`, `versi_minimal`, `catatan`, `url_android` (opsional).
+- Saat app dibuka (kalau online) dan sesudah sinkron, app mengambil info itu dan menyimpannya di HP.
+  - Versi lebih lama dari `versi_terbaru` → spanduk **"Versi X tersedia"**. Tombol **Update** membuka halaman app di Play Store (atau `url_android` kalau diisi). Web menampilkan tombol **Muat ulang**.
+  - Versi di bawah `versi_minimal` → spanduk merah **"Wajib update"**, scan dan sinkron dikunci. Naikkan `versi_minimal` hanya kalau format data atau model wajah berubah.
+- **Tabel `perangkat`**: setiap HP/browser melaporkan versinya saat sinkron. Daftarnya ada di **Sinkron → Versi perangkat**, perangkat yang tertinggal ditandai "lama".
+- Tombol **Terbitkan X sebagai versi terbaru** (di halaman Sinkron) muncul kalau versi HP ini lebih baru dari yang tercatat di server.
+
+## Versi web untuk iPhone
+
+iPhone tidak memakai App Store, tetapi versi web (PWA) di repo [easy-presensi-web](https://github.com/candrasdkd/easy-presensi-web) yang di-hosting di Vercel. Web memakai Supabase dan data yang sama, menjalankan **model MobileFaceNet yang sama** (LiteRT.js) dengan potongan wajah yang identik dengan Android, jadi wajah yang didaftarkan di HP Android langsung dikenali di iPhone.
+
+Web mencakup scan wajah, sesi, absen manual, sinkron, dan uji & kalibrasi. Pendaftaran wajah, impor jamaah, laporan, dan kirim ke EasySabil tetap di Android.
+
+Di iPhone: buka alamat web di **Safari → Bagikan → Tambah ke Layar Utama**, buka dari ikon itu, lalu tekan **Siapkan offline** selagi ada internet.
+
 ## Privasi & keamanan
 
 - **Tidak ada foto yang disimpan.** Yang disimpan hanya sidik wajah berupa 192 angka; foto pratinjau saat mendaftar hanya ada di memori.
@@ -269,7 +308,21 @@ Menu **Pengaturan** (pakai PIN), tersimpan per HP:
 
 ---
 
-## Rilis APK
+## Rilis
+
+Satu perintah menaikkan versi Android **dan** web, menjalankan tes keduanya, lalu build AAB (Play Store) dan APK (uji di HP):
+
+```bash
+scripts/rilis.sh 1.2.0          # WEB_DIR=... kalau repo web tidak di ../easy-presensi-web
+```
+
+Setelah itu:
+
+1. Commit & push kedua repo. Web langsung tayang di Vercel.
+2. Upload `build/app/outputs/bundle/release/app-release.aab` ke Play Console, tunggu sampai tayang.
+3. Buka app versi baru → **Sinkron → Terbitkan 1.2.0 sebagai versi terbaru**. Jangan sebelum tayang di Play Store, supaya tombol Update tidak membuka versi lama.
+
+### Kunci tanda tangan
 
 Tanpa pengaturan apa pun, APK rilis ditandatangani **kunci debug** laptop yang mem-build. Cukup untuk dipasang sendiri, tetapi kalau laptop ganti, APK baru tidak bisa memperbarui aplikasi yang sudah terpasang. Untuk rilis yang dibagikan, buat **kunci rilis** sekali saja (password diketik sendiri, simpan baik-baik):
 
@@ -286,15 +339,16 @@ keyAlias=absensi
 keyPassword=...
 ```
 
-Build:
+Untuk Play Store, kunci ini menjadi *upload key* (aktifkan **Play App Signing**). Build manual tanpa skrip:
 
 ```bash
+fvm flutter build appbundle --release --dart-define-from-file=env.json     # Play Store
 fvm flutter build apk --release --split-per-abi --dart-define-from-file=env.json
 ```
 
-Pakai `app-arm64-v8a-release.apk` untuk HP Android modern. Naikkan `version:` di `pubspec.yaml` (misal `1.0.1+2`) setiap rilis.
+Versi diatur oleh `scripts/rilis.sh`; jangan ubah `version:` di `pubspec.yaml` secara manual supaya tetap sama dengan web.
 
-> **Pindah dari kunci debug ke kunci rilis:** Android menolak update dengan kunci berbeda. Di setiap HP, **sinkron dulu sampai "Belum terupload 0"**, lalu hapus aplikasi lama dan pasang APK baru. Data jamaah dan wajah akan terunduh lagi dari server.
+> **Pindah dari kunci debug ke kunci rilis / Play Store:** Android menolak update dengan kunci berbeda. Di setiap HP, **sinkron dulu sampai "Belum terupload 0"**, lalu hapus aplikasi lama dan pasang APK baru. Data jamaah dan wajah akan terunduh lagi dari server.
 
 ---
 
@@ -314,12 +368,14 @@ lib/
 │  ├─ sinkron/          # sinkron dua arah dengan Supabase
 │  ├─ easysabil/        # klien Firebase REST + layanan kirim ke EasySabil
 │  ├─ security/         # PIN admin
+│  ├─ versi/            # nomor versi, info versi dari server, laporan perangkat
 │  └─ ui/               # komponen tampilan bersama
 └─ features/
    ├─ auth/  beranda/  jamaah/  wajah/  sesi/
-   ├─ sinkron/  laporan/  pengaturan/  easysabil/  uji_scan/
+   ├─ sinkron/  laporan/  pengaturan/  easysabil/  uji_scan/  versi/
 android/app/src/main/kotlin/…/MainActivity.kt   # kanal layar tetap nyala, pemilih & bagikan file
 assets/models/          # mobilefacenet.tflite + SUMBER.md
+scripts/rilis.sh        # naikkan versi Android + web, tes, build AAB & APK
 supabase/migrations/    # SQL server, jalankan berurutan
 test/                   # unit test + uji emulator EasySabil
 ```
@@ -364,7 +420,7 @@ Semua HP harus memakai file model yang sama persis. Kalau `mobilefacenet.tflite`
 | Sinkron gagal "column … does not exist" | Ada file di `supabase/migrations/` yang belum dijalankan di server. |
 | Kirim ke EasySabil: "tidak punya izin untuk kelompok ini" | Akun EasySabil level kelompok hanya bisa mengisi kelompoknya sendiri; pakai akun level desa. |
 | Kirim ke EasySabil: "N jamaah tidak punya ID sensus" | Impor ulang Excel sensus yang berisi kolom ID Sensus. |
-| `adb install` gagal *INSTALL_FAILED_UPDATE_INCOMPATIBLE* | APK ditandatangani kunci berbeda; lihat [Rilis APK](#rilis-apk). |
+| `adb install` gagal *INSTALL_FAILED_UPDATE_INCOMPATIBLE* | APK ditandatangani kunci berbeda; lihat [Kunci tanda tangan](#kunci-tanda-tangan). |
 | Error kamera / format di HP tertentu | Pastikan izin kamera aktif; laporkan pesan errornya (ada info format frame di layar). |
 
 ---
