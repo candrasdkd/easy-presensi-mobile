@@ -8,7 +8,8 @@ import '../../app/providers.dart';
 import '../../core/security/pin.dart';
 
 /// Meminta PIN admin sebelum menampilkan [child].
-/// Salah 5 kali berturut-turut = dikunci 30 detik.
+/// Salah 5 kali berturut-turut = dikunci 30 detik (tersimpan, lihat
+/// [PinService.periksa]).
 class GerbangPin extends ConsumerStatefulWidget {
   const GerbangPin({super.key, required this.judul, required this.child});
   final String judul;
@@ -19,16 +20,21 @@ class GerbangPin extends ConsumerStatefulWidget {
 }
 
 class _GerbangPinState extends ConsumerState<GerbangPin> {
-  static const _batasSalah = 5;
-  static const _lamaKunci = Duration(seconds: 30);
-
   final _pin = TextEditingController();
   bool _terbuka = false;
   bool _memeriksa = false;
-  int _salah = 0;
   String? _galat;
   DateTime? _kunciSampai;
   Timer? _detik;
+
+  @override
+  void initState() {
+    super.initState();
+    // Kunci tersimpan di database: menutup lalu membuka menu tidak menghapusnya.
+    ref.read(pinServiceProvider).terkunciSampai().then((s) {
+      if (s != null && mounted) setState(() => _kunci(s));
+    });
+  }
 
   @override
   void dispose() {
@@ -40,30 +46,36 @@ class _GerbangPinState extends ConsumerState<GerbangPin> {
   bool get _terkunci =>
       _kunciSampai != null && DateTime.now().isBefore(_kunciSampai!);
 
+  void _kunci(DateTime sampai) {
+    _kunciSampai = sampai;
+    _galat = null;
+    _detik?.cancel();
+    _detik = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!_terkunci) t.cancel();
+      if (mounted) setState(() {});
+    });
+  }
+
   Future<void> _periksa(String pin) async {
     if (_memeriksa || _terkunci || !formatPinValid(pin)) return;
     setState(() => _memeriksa = true);
-    final cocok = await ref.read(pinServiceProvider).cocok(pin);
+    final hasil = await ref.read(pinServiceProvider).periksa(pin);
     if (!mounted) return;
-    if (cocok) {
+    if (hasil is PinBenar) {
       setState(() => _terbuka = true);
       return;
     }
     HapticFeedback.heavyImpact();
     _pin.clear();
-    _salah++;
     setState(() {
       _memeriksa = false;
-      if (_salah >= _batasSalah) {
-        _salah = 0;
-        _kunciSampai = DateTime.now().add(_lamaKunci);
-        _galat = null;
-        _detik = Timer.periodic(const Duration(seconds: 1), (t) {
-          if (!_terkunci) t.cancel();
-          if (mounted) setState(() {});
-        });
-      } else {
-        _galat = 'PIN salah (${_batasSalah - _salah} kesempatan lagi)';
+      switch (hasil) {
+        case PinTerkunci(:final sampai):
+          _kunci(sampai);
+        case PinSalah(:final sisa):
+          _galat = 'PIN salah ($sisa kesempatan lagi)';
+        case PinBenar():
+          break;
       }
     });
   }

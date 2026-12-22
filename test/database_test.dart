@@ -99,20 +99,115 @@ void main() {
   });
 
   group('PIN', () {
-    test('disimpan sebagai hash dan bisa dicocokkan', () async {
+    String hex(List<int> b) =>
+        b.map((x) => x.toRadixString(16).padLeft(2, '0')).join();
+
+    test('PBKDF2-HMAC-SHA256 sesuai vektor uji', () {
+      final p = 'password'.codeUnits, s = 'salt'.codeUnits;
+      expect(
+        hex(pbkdf2Sha256(p, s, 1)),
+        '120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b',
+      );
+      expect(
+        hex(pbkdf2Sha256(p, s, 4096)),
+        'c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a',
+      );
+      // Lebih dari satu blok keluaran.
+      expect(
+        hex(
+          pbkdf2Sha256(
+            'passwordPASSWORDpassword'.codeUnits,
+            'saltSALTsaltSALTsaltSALTsaltSALTsalt'.codeUnits,
+            4096,
+            40,
+          ),
+        ),
+        '348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1'
+        'c635518c7dac47e9',
+      );
+    });
+
+    test('disimpan sebagai hash PBKDF2 dan bisa dicocokkan', () async {
       final pin = PinService(db);
       expect(await pin.sudahDiatur(), isFalse);
 
       await pin.atur('123456');
 
       expect(await pin.sudahDiatur(), isTrue);
-      expect(await pin.cocok('123456'), isTrue);
-      expect(await pin.cocok('654321'), isFalse);
+      expect(await pin.periksa('123456'), isA<PinBenar>());
       expect(
-        await db.bacaPengaturan(KunciPengaturan.pinHash),
-        isNot(contains('123456')),
+        await pin.periksa('654321'),
+        isA<PinSalah>().having((h) => h.sisa, 'sisa', batasSalahPin - 1),
       );
+      final hash = (await db.bacaPengaturan(KunciPengaturan.pinHash))!;
+      expect(hash, startsWith(r'pbkdf2-sha256$'));
+      expect(hash, isNot(contains('123456')));
     });
+
+    test(
+      'salah 5 kali = dikunci, tetap dikunci walau layar PIN dibuka ulang',
+      () async {
+        await PinService(db).atur('123456');
+        final t = DateTime(2026, 12, 21, 19);
+        for (var i = 1; i < batasSalahPin; i++) {
+          expect(
+            await PinService(db).periksa('000000', sekarang: t),
+            isA<PinSalah>(),
+          );
+        }
+        expect(
+          await PinService(db).periksa('000000', sekarang: t),
+          isA<PinTerkunci>(),
+        );
+
+        // Layanan baru (= layar baru) membaca kunci yang sama.
+        final pin = PinService(db);
+        final sebentar = t.add(const Duration(seconds: 5));
+        expect(
+          await pin.terkunciSampai(sekarang: sebentar),
+          t.add(lamaKunciPin),
+        );
+        expect(
+          await pin.periksa('123456', sekarang: sebentar),
+          isA<PinTerkunci>(),
+          reason: 'PIN benar pun ditolak selama dikunci',
+        );
+
+        final lewat = t.add(lamaKunciPin + const Duration(seconds: 1));
+        expect(await pin.periksa('123456', sekarang: lewat), isA<PinBenar>());
+        expect(await pin.terkunciSampai(sekarang: lewat), isNull);
+        expect(
+          await pin.periksa('000000', sekarang: lewat),
+          isA<PinSalah>().having((h) => h.sisa, 'sisa', batasSalahPin - 1),
+          reason: 'PIN benar mengulang hitungan dari nol',
+        );
+      },
+    );
+
+    test(
+      'PIN dari versi lama (SHA-256) tetap bisa dipakai lalu di-upgrade',
+      () async {
+        await db.simpanPengaturan(KunciPengaturan.pinSalt, 'garam');
+        await db.simpanPengaturan(
+          KunciPengaturan.pinHash,
+          hashPinLama('123456', 'garam'),
+        );
+        final pin = PinService(db);
+        expect(await pin.periksa('654321'), isA<PinSalah>());
+        expect(
+          await db.bacaPengaturan(KunciPengaturan.pinHash),
+          hashPinLama('123456', 'garam'),
+          reason: 'PIN salah tidak mengubah apa-apa',
+        );
+
+        expect(await pin.periksa('123456'), isA<PinBenar>());
+        expect(
+          await db.bacaPengaturan(KunciPengaturan.pinHash),
+          startsWith(r'pbkdf2-sha256$'),
+        );
+        expect(await pin.periksa('123456'), isA<PinBenar>());
+      },
+    );
 
     test('format PIN harus 6 digit angka', () {
       expect(formatPinValid('123456'), isTrue);
