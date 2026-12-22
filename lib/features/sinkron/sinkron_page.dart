@@ -8,6 +8,7 @@ import '../../core/format.dart';
 import '../../core/sinkron/server_sinkron.dart';
 import '../../core/sinkron/sinkron.dart';
 import '../../core/supabase_client.dart';
+import '../mode_coba/mode_coba_ui.dart';
 import '../versi/versi_ui.dart';
 
 String pesanGalatSinkron(Object e) {
@@ -61,6 +62,16 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
     if (ref.read(infoVersiProvider).value?.wajibUpdate() ?? false) {
       await tampilkanWajibUpdate(context, ref);
       return;
+    }
+    // Akun bukan admin tidak punya akses ke server. Cek ulang dulu, siapa
+    // tahu akun ini baru saja dijadikan pengurus.
+    if (ref.read(modeCobaProvider).value ?? false) {
+      await ref.read(layananPeranProvider).perbarui();
+      if (!mounted) return;
+      if (await ref.read(layananPeranProvider).modeCoba()) {
+        if (mounted) await tampilkanInfoModeCoba(context);
+        return;
+      }
     }
     setState(() {
       _jalan = true;

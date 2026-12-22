@@ -18,6 +18,7 @@ import 'core/db/app_database.dart';
 import 'core/db/jamaah_db.dart';
 import 'core/db/sesi_db.dart';
 import 'core/face/face_embedder.dart';
+import 'core/peran.dart';
 import 'core/security/pin.dart';
 import 'core/supabase_client.dart';
 import 'core/versi/versi.dart';
@@ -58,6 +59,13 @@ Future<void> main() async {
   await initSupabase();
   final db = AppDatabase(driftDatabase(name: 'demo_screenshot'));
   await _isi(db);
+  // --dart-define=DEMO_PENGUJI=true → tampil sebagai akun penguji (mode coba).
+  await db.simpanPengaturan(
+    'peran_${_sesiPalsu.user.id}',
+    const bool.fromEnvironment('DEMO_PENGUJI')
+        ? LayananPeran.penguji
+        : LayananPeran.admin,
+  );
   runApp(
     ProviderScope(
       overrides: [

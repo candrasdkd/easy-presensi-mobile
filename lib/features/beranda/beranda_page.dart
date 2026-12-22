@@ -12,6 +12,7 @@ import '../laporan/laporan_page.dart';
 import '../pengaturan/pengaturan_page.dart';
 import '../sesi/sesi_page.dart';
 import '../sinkron/sinkron_page.dart';
+import '../mode_coba/mode_coba_ui.dart';
 import '../versi/versi_ui.dart';
 
 class BerandaPage extends ConsumerWidget {
@@ -21,6 +22,7 @@ class BerandaPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final sesi = ref.watch(sesiTerbukaProvider).value;
     final r = ref.watch(ringkasanBerandaProvider).value;
+    final modeCoba = ref.watch(modeCobaProvider).value ?? false;
 
     void buka(Widget Function() halaman) => Navigator.of(
       context,
@@ -43,6 +45,7 @@ class BerandaPage extends ConsumerWidget {
             const _Header(),
             const SizedBox(height: 20),
             const SpandukVersi(),
+            const SpandukModeCoba(),
             _KartuSesi(
               sesi: sesi,
               ringkasan: r,
@@ -50,10 +53,15 @@ class BerandaPage extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
             if (r != null) ...[
-              _KartuSinkron(r: r, onTap: () => buka(() => const SinkronPage())),
+              _KartuSinkron(
+                r: r,
+                modeCoba: modeCoba,
+                onTap: () => buka(() => const SinkronPage()),
+              ),
               const SizedBox(height: 12),
               _KartuOffline(
                 r: r,
+                modeCoba: modeCoba,
                 onSinkron: () => buka(() => const SinkronPage()),
               ),
               const SizedBox(height: 12),
@@ -449,14 +457,49 @@ class _PilStatusState extends State<_PilStatus>
 // ---------------------------------------------------------------- Sinkron
 
 class _KartuSinkron extends StatelessWidget {
-  const _KartuSinkron({required this.r, required this.onTap});
+  const _KartuSinkron({
+    required this.r,
+    required this.modeCoba,
+    required this.onTap,
+  });
   final RingkasanBeranda r;
+  final bool modeCoba;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final teks = Theme.of(context).textTheme;
     final w = Theme.of(context).colorScheme;
+    if (modeCoba) {
+      return _Kartu(
+        onTap: () => tampilkanInfoModeCoba(context),
+        child: Row(
+          children: [
+            const _IkonBulat(Icons.phone_android_rounded, Color(0xFF2563EB)),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Data tersimpan di HP ini',
+                    style: teks.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Mode coba · tidak disinkronkan ke server',
+                    style: teks.bodySmall?.copyWith(color: w.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.info_outline, color: w.outline),
+          ],
+        ),
+      );
+    }
     final aman = r.belumUpload == 0;
     final warna = aman ? const Color(0xFF059669) : const Color(0xFFD97706);
     return _Kartu(
@@ -517,8 +560,13 @@ String _relatif(DateTime? t) {
 
 /// Apa saja yang harus sudah ada di HP supaya scan jalan tanpa internet.
 class _KartuOffline extends StatefulWidget {
-  const _KartuOffline({required this.r, required this.onSinkron});
+  const _KartuOffline({
+    required this.r,
+    required this.modeCoba,
+    required this.onSinkron,
+  });
   final RingkasanBeranda r;
+  final bool modeCoba;
   final VoidCallback onSinkron;
 
   @override
@@ -535,9 +583,13 @@ class _KartuOfflineState extends State<_KartuOffline> {
     final r = widget.r;
     final adaData = r.totalJamaah > 0 && r.jamaahBerwajah > 0;
     final terakhir = r.sinkronTerakhir;
+    final modeCoba = widget.modeCoba;
+    // Mode coba tidak pernah sinkron: data memang hanya di HP ini.
     final baru =
-        terakhir != null &&
-        DateTime.now().difference(terakhir.toLocal()) < const Duration(days: 1);
+        modeCoba ||
+        (terakhir != null &&
+            DateTime.now().difference(terakhir.toLocal()) <
+                const Duration(days: 1));
     final siap = adaData;
     final terbuka = _buka || !siap;
     const hijau = Color(0xFF059669);
@@ -556,21 +608,26 @@ class _KartuOfflineState extends State<_KartuOffline> {
         'Data jamaah & wajah',
         adaData
             ? '${r.totalJamaah} jamaah · ${r.jamaahBerwajah} berwajah tersimpan di HP'
+            : modeCoba
+            ? 'Belum ada. Tambah jamaah & daftarkan wajah di menu Jamaah'
             : 'Belum ada. Sinkron dulu selagi ada internet',
       ),
-      (
-        baru,
-        false,
-        'Sinkron hari ini',
-        baru
-            ? 'Data terbaru sudah masuk (${_relatif(terakhir)})'
-            : 'Sinkron sebelum berangkat supaya wajah yang baru didaftarkan ikut',
-      ),
+      if (!modeCoba)
+        (
+          baru,
+          false,
+          'Sinkron hari ini',
+          baru
+              ? 'Data terbaru sudah masuk (${_relatif(terakhir)})'
+              : 'Sinkron sebelum berangkat supaya wajah yang baru didaftarkan ikut',
+        ),
       (
         true,
         false,
         'Absen tanpa internet',
-        'Tersimpan di HP dan terupload saat sinkron berikutnya',
+        modeCoba
+            ? 'Semua tersimpan di HP ini'
+            : 'Tersimpan di HP dan terupload saat sinkron berikutnya',
       ),
     ];
 
@@ -653,7 +710,7 @@ class _KartuOfflineState extends State<_KartuOffline> {
                   ],
                 ),
               ),
-            if (!siap || !baru) ...[
+            if (!modeCoba && (!siap || !baru)) ...[
               const SizedBox(height: 8),
               SizedBox(
                 width: double.infinity,

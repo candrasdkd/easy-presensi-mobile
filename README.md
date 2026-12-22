@@ -302,6 +302,7 @@ Di iPhone: buka alamat web di **Safari → Bagikan → Tambah ke Layar Utama**, 
 - **Tidak ada foto yang disimpan.** Yang disimpan hanya sidik wajah berupa 192 angka; foto pratinjau saat mendaftar hanya ada di memori.
 - **Persetujuan biometrik** wajib sebelum wajah didaftarkan, dan data wajah seorang jamaah bisa dihapus kapan saja (misalnya kalau persetujuannya dicabut) tanpa menghapus data jamaahnya (sesuai semangat UU PDP).
 - **Supabase:** semua tabel memakai Row Level Security, hanya user yang terdaftar di tabel `admin` yang bisa membaca/menulis. Aplikasi hanya memakai *publishable key*; pendaftaran user baru dimatikan.
+- **Mode coba:** akun yang login tapi tidak ada di tabel `admin` (misalnya akun penguji Google Play) tetap bisa mencoba semua fitur, dengan data hanya di HP itu. App mengecek `is_admin()` saat online dan menyimpan hasilnya per akun, sehingga tetap tahu statusnya saat offline. Sinkron diganti keterangan, bukan error.
 - **PIN admin** disimpan sebagai hash SHA-256 + salt, tidak pernah dikirim ke server.
 - **EasySabil:** hak tulis tetap ditentukan aturan Firestore EasySabil; aplikasi hanya menyimpan refresh token, bukan password.
 - File rahasia (`env.json`, `android/key.properties`, `*.jks`) ada di `.gitignore`.

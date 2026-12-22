@@ -74,12 +74,17 @@ Menu **Policy and programs → App content**.
 ### App access
 Pilih **All or some functionality is restricted**, lalu tambah instruksi:
 
-- Name: `Akun pengurus`
-- Username / Password: akun **khusus reviewer** (lihat catatan di bawah)
+- Name: `Akun penguji`
+- Username / Password: akun penguji (cara membuatnya di bawah)
 - Instructions:
-  > Aplikasi hanya untuk pengurus pengajian, akun dibuat oleh pengelola. Login dengan akun di atas. Saat diminta membuat PIN admin, isi 123456. Data di akun ini adalah data contoh. Scan wajah membutuhkan wajah yang sudah didaftarkan; untuk mencoba, buka Jamaah → pilih jamaah → Daftarkan wajah, lalu kembali ke beranda → Buka sesi & scan.
+  > This app is for volunteer administrators of a local religious study group; accounts are created by the organizer. Log in with the account above. The app opens in "Mode coba" (trial mode): every feature works, data stays only on this phone and is not synced. When asked for an admin PIN, create any 6-digit PIN (e.g. 123456). To try face attendance: Jamaah → Tambah (add a person, tick consent) → Daftarkan wajah, then Beranda → Buka sesi → Mulai scan absensi. Manual attendance, reports and Excel export are also available.
 
-> ⚠️ **Jangan berikan akun admin sungguhan.** Semua admin bisa membaca seluruh data jamaah. Untuk reviewer, buat **project Supabase terpisah berisi data contoh** dan build AAB khusus dengan `env.json` project itu, **atau** pakai jalur Internal testing saja (reviewer tetap meminta akses, tapi review internal biasanya lebih longgar). Pilihan paling aman: project contoh.
+**Membuat akun penguji** (sekali saja, di Supabase → Authentication → Users → Add user):
+
+1. Email `projectcsd07+penguji@gmail.com`, password buatan lo sendiri, centang **Auto Confirm User**.
+2. **Jangan** masukkan akun ini ke tabel `admin`.
+
+Akun yang bukan admin otomatis masuk **mode coba**: app tetap bisa dipakai penuh, tapi RLS menolak semua akses ke data server, jadi reviewer tidak pernah melihat data jamaah sungguhan. Beranda menampilkan spanduk "Mode coba" dan sinkron diganti keterangan, bukan error. Kalau suatu saat akun itu dijadikan admin, app keluar dari mode coba sendiri saat online.
 
 ### Content rating
 Isi kuesioner IARC:

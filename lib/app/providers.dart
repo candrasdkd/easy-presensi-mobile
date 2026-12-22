@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../core/db/app_database.dart';
 import '../core/easysabil/layanan_easysabil.dart';
+import '../core/peran.dart';
 import '../core/security/pin.dart';
 import '../core/supabase_client.dart';
 import '../core/versi/versi.dart';
@@ -102,6 +103,22 @@ final infoVersiProvider = StreamProvider<InfoVersi?>(
 final cekVersiAwalProvider = FutureProvider<void>(
   (ref) => ref.read(layananVersiProvider).perbarui(),
 );
+
+final layananPeranProvider = Provider<LayananPeran>(
+  (ref) => LayananPeran(ref.watch(databaseProvider)),
+);
+
+/// Akun yang login bukan admin: app jalan di HP saja, tanpa sinkron.
+final modeCobaProvider = StreamProvider<bool>((ref) {
+  final idUser = ref.watch(sessionProvider).value?.user.id;
+  return ref.watch(layananPeranProvider).pantauModeCoba(idUser);
+});
+
+/// Cek peran sekali per akun saat app dibuka (diam kalau offline).
+final cekPeranAwalProvider = FutureProvider<void>((ref) {
+  ref.watch(sessionProvider.select((s) => s.value?.user.id));
+  return ref.read(layananPeranProvider).perbarui();
+});
 
 final layananEasySabilProvider = Provider<LayananEasySabil>(
   (ref) => LayananEasySabil(ref.watch(databaseProvider)),
