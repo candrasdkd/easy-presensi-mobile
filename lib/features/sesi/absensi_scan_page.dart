@@ -17,7 +17,9 @@ import '../../core/face/liveness.dart';
 import '../../core/face/widgets/kamera_wajah_view.dart';
 import '../../core/format.dart';
 import '../../core/layar.dart';
+import '../../core/sinkron/layanan_sinkron.dart';
 import '../auth/minta_pin.dart';
+import '../sinkron/penanda_sinkron.dart';
 import 'sesi_page.dart';
 
 enum _JenisHasil { hadir, sudah, ragu, tidakDikenal }
@@ -92,25 +94,48 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     final idle = await db.batasIdleDetik();
     _batasIdle = idle <= 0 ? null : Duration(seconds: idle);
     final wajibKedip = await db.wajibKedip();
-    final sampel = await db.semuaSampelWajah(
-      versiModel: FaceEmbedder.versiModel,
-    );
-    final daftar = await db.pantauKehadiran(widget.sesi.tanggal).first;
     if (!mounted) return;
     setState(() {
       _matcher = FaceMatcher(ambang: ambang, selisihMinimal: selisih);
       _gabung = GabungFrame(_matcher);
       _wajibKedip = wajibKedip;
-      _sampel = sampel;
-      _nama = {for (final k in daftar) k.jamaah.id: k.jamaah.namaTampil};
-      _memuat = false;
     });
+    await _muatJamaah();
+    if (!mounted) return;
+    setState(() => _memuat = false);
     await _kamera.mulai();
     _kamera.lanjut();
     _aktifTerakhir = DateTime.now();
     _pemantauIdle = Timer.periodic(
       const Duration(seconds: 1),
       (_) => _cekIdle(),
+    );
+  }
+
+  /// Sidik wajah & nama jamaah dari database HP.
+  Future<void> _muatJamaah() async {
+    final sampel = await _db.semuaSampelWajah(
+      versiModel: FaceEmbedder.versiModel,
+    );
+    final daftar = await _db.pantauKehadiran(widget.sesi.tanggal).first;
+    if (!mounted) return;
+    setState(() {
+      _sampel = sampel;
+      _nama = {for (final k in daftar) k.jamaah.id: k.jamaah.namaTampil};
+    });
+  }
+
+  /// Sinkron otomatis membawa jamaah / wajah dari HP lain: langsung
+  /// dikenali tanpa keluar dari mode scan.
+  void _saatSinkron(
+    AsyncValue<StatusSinkron>? dulu,
+    AsyncValue<StatusSinkron> kini,
+  ) {
+    final h = kini.value?.hasil;
+    if (h == null || identical(h, dulu?.value?.hasil) || _memuat) return;
+    if ((h.diterima['jamaah'] ?? 0) + (h.diterima['wajah'] ?? 0) == 0) return;
+    _muatJamaah().catchError(
+      (Object e) => debugPrint('Gagal memuat ulang jamaah: $e'),
     );
   }
 
@@ -358,6 +383,7 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     final daftar = ref.watch(kehadiranProvider(widget.sesi.tanggal)).value;
     final hadir = daftar?.where((k) => k.hadir).length ?? 0;
     final total = daftar?.where((k) => !k.jamaah.deleted).length ?? 0;
+    ref.listen(statusSinkronProvider, _saatSinkron);
 
     return PopScope(
       canPop: _keluar,
@@ -379,6 +405,7 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
                 judul: 'Absensi · ${formatTanggalTeks(widget.sesi.tanggal)}',
                 arahan: _memuat ? 'Menyiapkan…' : _arahan,
                 subjudul: '$hadir dari $total hadir',
+                kanan: const IkonSinkronScan(),
               ),
               bawah: _hasil == null
                   ? const SizedBox(height: 48)
@@ -537,6 +564,8 @@ class _LayarIdleState extends State<_LayarIdle>
                     style: teks.titleSmall?.copyWith(color: putih),
                   ),
                 ),
+                const SizedBox(height: 12),
+                const BarisSinkronGelap(),
                 const Spacer(),
                 ScaleTransition(
                   scale: Tween(begin: 0.96, end: 1.04).animate(

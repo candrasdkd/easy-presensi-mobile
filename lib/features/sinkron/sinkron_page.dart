@@ -6,8 +6,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../app/providers.dart';
 import '../../core/format.dart';
 import '../../core/sinkron/server_sinkron.dart';
-import '../../core/sinkron/sinkron.dart';
-import '../../core/supabase_client.dart';
 import '../mode_coba/mode_coba_ui.dart';
 import '../versi/versi_ui.dart';
 
@@ -33,14 +31,18 @@ String pesanGalatSinkron(Object e) {
   if (e is AuthException) {
     return 'Login sudah kedaluwarsa. Keluar lalu login lagi.';
   }
-  final s = e.toString();
-  if (s.contains('SocketException') ||
-      s.contains('ClientException') ||
-      s.contains('Failed host lookup') ||
-      s.contains('Connection')) {
-    return 'Tidak ada internet. Coba lagi saat ada sinyal.';
-  }
+  if (galatJaringan(e)) return 'Tidak ada internet. Coba lagi saat ada sinyal.';
   return 'Gagal sinkron: $e';
+}
+
+/// Galat karena internet tidak jalan (bukan karena server menolak).
+bool galatJaringan(Object e) {
+  final s = e.toString();
+  return s.contains('SocketException') ||
+      s.contains('ClientException') ||
+      s.contains('TimeoutException') ||
+      s.contains('Failed host lookup') ||
+      s.contains('Connection');
 }
 
 const _labelTabel = {
@@ -58,11 +60,6 @@ class SinkronPage extends ConsumerStatefulWidget {
 }
 
 class _SinkronPageState extends ConsumerState<SinkronPage> {
-  bool _jalan = false;
-  String? _kabar;
-  String? _galat;
-  HasilSinkron? _hasil;
-
   Future<void> _sinkron() async {
     if (ref.read(infoVersiProvider).value?.wajibUpdate() ?? false) {
       await tampilkanWajibUpdate(context, ref);
@@ -78,32 +75,14 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
         return;
       }
     }
-    setState(() {
-      _jalan = true;
-      _galat = null;
-      _hasil = null;
-      _kabar = 'Menghubungi server…';
-    });
+    // Sinkron otomatis dan tombol ini lewat satu jalur: kalau sinkron
+    // otomatis sedang berjalan, tombol ikut menunggu yang itu.
     try {
-      final hasil =
-          await MesinSinkron(
-            ref.read(databaseProvider),
-            SupabaseServerSinkron(supabase),
-          ).jalankan(
-            kabar: (k) {
-              if (mounted) setState(() => _kabar = k);
-            },
-          );
-      await ref.read(layananVersiProvider).perbarui();
-      if (!mounted) return;
+      await ref.read(layananSinkronProvider).sinkron();
       HapticFeedback.mediumImpact();
-      setState(() => _hasil = hasil);
     } catch (e, st) {
+      // Ditampilkan dari status di bawah.
       debugPrint('Sinkron gagal: $e\n$st');
-      if (!mounted) return;
-      setState(() => _galat = pesanGalatSinkron(e));
-    } finally {
-      if (mounted) setState(() => _jalan = false);
     }
   }
 
@@ -112,7 +91,13 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
     final ringkasan = ref.watch(ringkasanBerandaProvider).value;
     final teks = Theme.of(context).textTheme;
     final warna = Theme.of(context).colorScheme;
-    final hasil = _hasil;
+    final status =
+        ref.watch(statusSinkronProvider).value ??
+        ref.read(layananSinkronProvider).status;
+    final jalan = status.berjalan;
+    final galat = jalan ? null : status.galat;
+    final hasil = jalan || galat != null ? null : status.hasil;
+    final selesai = status.selesai;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Sinkron & upload')),
@@ -165,15 +150,15 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
-            onPressed: _jalan ? null : _sinkron,
-            icon: _jalan
+            onPressed: jalan ? null : _sinkron,
+            icon: jalan
                 ? const SizedBox.square(
                     dimension: 20,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.sync),
             label: Text(
-              _jalan ? (_kabar ?? 'Sinkron…') : 'Sinkron sekarang',
+              jalan ? (status.kabar ?? 'Sinkron…') : 'Sinkron sekarang',
               style: const TextStyle(fontSize: 17),
             ),
             style: FilledButton.styleFrom(
@@ -181,15 +166,43 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
             ),
           ),
           const SizedBox(height: 16),
-          if (_galat != null)
+          if (galat != null)
             Card(
               color: warna.errorContainer,
               child: ListTile(
                 leading: const Icon(Icons.cloud_off),
                 title: const Text('Sinkron gagal'),
                 subtitle: Text(
-                  '$_galat\n\nData di HP aman dan akan dikirim '
-                  'di sinkron berikutnya.',
+                  '${pesanGalatSinkron(galat)}\n\nData di HP aman dan '
+                  'dicoba kirim lagi otomatis.',
+                ),
+              ),
+            ),
+          if (status.catatan.isNotEmpty)
+            Card(
+              color: warna.tertiaryContainer,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Perlu diperhatikan', style: teks.titleSmall),
+                    const SizedBox(height: 4),
+                    for (final c in status.catatan)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4, right: 8),
+                        child: Text('• $c'),
+                      ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: ref
+                            .read(layananSinkronProvider)
+                            .bersihkanCatatan,
+                        child: const Text('Sudah dibaca'),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -205,7 +218,12 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                       children: [
                         const Icon(Icons.cloud_done),
                         const SizedBox(width: 8),
-                        Text('Sinkron berhasil', style: teks.titleMedium),
+                        Text(
+                          selesai == null
+                              ? 'Sinkron berhasil'
+                              : 'Sinkron berhasil · ${formatJam(selesai)}',
+                          style: teks.titleMedium,
+                        ),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -234,16 +252,6 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                           ),
                       ],
                     ),
-                    if (hasil.catatan.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      Text('Perlu diperhatikan', style: teks.labelLarge),
-                      const SizedBox(height: 4),
-                      for (final c in hasil.catatan)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text('• $c'),
-                        ),
-                    ],
                   ],
                 ),
               ),
@@ -260,11 +268,14 @@ class _SinkronPageState extends ConsumerState<SinkronPage> {
                   Text('Kapan sinkron?', style: teks.titleSmall),
                   const SizedBox(height: 6),
                   const Text(
-                    '• Sebelum pengajian: supaya jamaah & wajah yang '
-                    'didaftarkan di HP lain ikut dikenali.\n'
-                    '• Sesudah tutup sesi: supaya absensi tersimpan di server.\n'
-                    '• Absen tetap bisa tanpa internet; sinkron kapan saja '
-                    'saat ada sinyal.',
+                    '• Otomatis selama aplikasi terbuka dan ada internet: '
+                    'saat dibuka, beberapa detik setelah ada absen atau data '
+                    'baru, dan tiap 5 menit untuk mengambil jamaah & wajah '
+                    'dari HP lain.\n'
+                    '• Tombol di atas untuk sinkron saat itu juga, mis. '
+                    'sebelum berangkat.\n'
+                    '• Absen tetap bisa tanpa internet; terkirim otomatis '
+                    'begitu ada sinyal.',
                   ),
                   const SizedBox(height: 8),
                   Text(

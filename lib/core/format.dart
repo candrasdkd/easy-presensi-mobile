@@ -56,3 +56,15 @@ String formatTanggalSingkat(String yyyyMmDd) {
   final t = DateTime.parse(yyyyMmDd);
   return '${_hari[t.weekday - 1].substring(0, 3)}, ${t.day} ${_bulan[t.month - 1]}';
 }
+
+/// "baru saja", "5 menit lalu", "3 jam lalu", …
+String formatRelatif(DateTime? t, {DateTime? sekarang}) {
+  if (t == null) return 'belum pernah';
+  final d = (sekarang ?? DateTime.now()).difference(t.toLocal());
+  if (d.inMinutes < 1) return 'baru saja';
+  if (d.inMinutes < 60) return '${d.inMinutes} menit lalu';
+  if (d.inHours < 24) return '${d.inHours} jam lalu';
+  if (d.inDays < 7) return '${d.inDays} hari lalu';
+  final l = t.toLocal();
+  return '${l.day}/${l.month}/${l.year}';
+}
