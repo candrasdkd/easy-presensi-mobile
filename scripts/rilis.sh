@@ -14,7 +14,7 @@
 #   lib/core/versi/versi_lokal.dart  versiRilis = '<versi>'
 #   ../easy-presensi-web/package.json "version": "<versi>"
 # Lalu tes kedua proyek dan build AAB untuk Play Store (+ APK untuk uji di HP).
-# Commit, push, upload Play Store, dan "Terbitkan" di halaman Sinkron
+# Commit, push, upload Play Store, dan "Terbitkan" di Pengaturan
 # tetap dilakukan sendiri.
 set -euo pipefail
 
@@ -95,7 +95,7 @@ Selesai. Langkah berikutnya:
   1. Commit & push kedua repo (web otomatis tayang di Vercel).
   2. Upload build/app/outputs/bundle/release/app-release.aab ke Play Console
      dan tunggu sampai lolos review & tayang.
-  3. Setelah tayang: buka app Android versi $VERSI → Sinkron → "Terbitkan
+  3. Setelah tayang: buka app Android versi $VERSI → Pengaturan → "Terbitkan
      $VERSI sebagai versi terbaru". Perangkat yang lebih lama mendapat
      spanduk dengan tombol Update yang membuka Play Store.
      (Jangan terbitkan sebelum tayang, nanti tombolnya membuka versi lama.)
