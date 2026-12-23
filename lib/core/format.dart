@@ -68,3 +68,7 @@ String formatRelatif(DateTime? t, {DateTime? sekarang}) {
   final l = t.toLocal();
   return '${l.day}/${l.month}/${l.year}';
 }
+
+/// Rata-rata orang: "116", "1,8". Koma hanya berarti kalau orangnya sedikit.
+String formatRata(double n) =>
+    n.toStringAsFixed(n >= 10 || n % 1 == 0 ? 0 : 1).replaceFirst('.', ',');

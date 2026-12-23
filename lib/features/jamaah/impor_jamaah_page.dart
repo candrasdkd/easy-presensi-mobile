@@ -149,10 +149,10 @@ class _ImporJamaahPageState extends ConsumerState<ImporJamaahPage> {
                     color: Theme.of(context).colorScheme.tertiaryContainer,
                     child: const ListTile(
                       leading: Icon(Icons.sync_problem),
-                      title: Text('HP ini belum pernah sinkron'),
+                      title: Text('HP ini belum mengambil data server'),
                       subtitle: Text(
                         'Kalau data jamaah sudah pernah diimpor di HP lain, '
-                        'sinkron dulu supaya tidak terdobel.',
+                        'ambil dulu dari beranda supaya tidak terdobel.',
                       ),
                     ),
                   ),

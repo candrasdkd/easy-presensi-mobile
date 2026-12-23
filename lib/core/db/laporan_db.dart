@@ -25,6 +25,9 @@ class BarisRekap {
   int get jumlah => hadir.length;
 }
 
+/// Seberapa sering seseorang hadir dalam sebulan.
+enum Kerajinan { rajin, kadang, jarang, belum }
+
 class RekapBulan {
   const RekapBulan({
     required this.tahun,
@@ -53,6 +56,13 @@ class RekapBulan {
   /// Persentase kehadiran satu jamaah (0–1).
   double persen(BarisRekap b) =>
       pertemuan.isEmpty ? 0 : b.jumlah / pertemuan.length;
+
+  Kerajinan kerajinan(BarisRekap b) => switch (persen(b)) {
+    0 => Kerajinan.belum,
+    < 0.5 => Kerajinan.jarang,
+    < 0.75 => Kerajinan.kadang,
+    _ => Kerajinan.rajin,
+  };
 }
 
 String _awalanBulan(int tahun, int bulan) =>
@@ -124,8 +134,9 @@ extension LaporanDb on AppDatabase {
   }
 
   /// Rekap yang ikut diperbarui saat data sesi/absensi/jamaah berubah.
-  Stream<RekapBulan> pantauRekapBulan(int tahun, int bulan) => customSelect(
-    'SELECT 1',
-    readsFrom: {sesi, absensi, jamaah},
-  ).watch().asyncMap((_) => rekapBulan(tahun, bulan));
+  Stream<RekapBulan> pantauRekapBulan(int tahun, int bulan) => pantauTabel({
+    sesi,
+    absensi,
+    jamaah,
+  }).asyncMap((_) => rekapBulan(tahun, bulan));
 }

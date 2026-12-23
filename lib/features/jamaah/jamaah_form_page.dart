@@ -34,7 +34,13 @@ class _JamaahFormPageState extends ConsumerState<JamaahFormPage> {
   bool _memuat = true;
   bool _menyimpan = false;
   int _wajahTersimpan = 0;
+
+  /// Sampel hasil pendaftaran saja (tanpa yang dipelajari otomatis).
+  int _sampelDaftar = 0;
   List<SidikWajah>? _wajahBaru;
+
+  /// [_wajahBaru] ditambahkan ke wajah lama, bukan menggantikannya.
+  bool _tambahan = false;
   bool _hapusWajahLama = false;
   String? _galatKode;
 
@@ -62,6 +68,7 @@ class _JamaahFormPageState extends ConsumerState<JamaahFormPage> {
         _jk = j.jenisKelamin;
         _setuju = j.setujuBiometrik;
         _wajahTersimpan = w.length;
+        _sampelDaftar = w.where((x) => x.sumber == 'daftar').length;
       }
     }
     if (mounted) setState(() => _memuat = false);
@@ -82,7 +89,8 @@ class _JamaahFormPageState extends ConsumerState<JamaahFormPage> {
   int get _wajahNanti =>
       _wajahBaru?.length ?? (_hapusWajahLama || !_setuju ? 0 : _wajahTersimpan);
 
-  Future<void> _daftarkanWajah() async {
+  /// [tambah] = simpan di samping wajah lama (tempat/cahaya lain).
+  Future<void> _daftarkanWajah({required bool tambah}) async {
     final nama = _nama.text.trim();
     if (nama.isEmpty) {
       _form.currentState!.validate();
@@ -94,10 +102,12 @@ class _JamaahFormPageState extends ConsumerState<JamaahFormPage> {
       _db,
       nama: nama,
       idJamaah: widget.idJamaah,
+      tambah: tambah,
     );
     if (hasil == null || !mounted) return;
     setState(() {
       _wajahBaru = hasil;
+      _tambahan = tambah;
       _hapusWajahLama = false;
     });
   }
@@ -130,7 +140,8 @@ class _JamaahFormPageState extends ConsumerState<JamaahFormPage> {
         setujuBiometrik: _setuju,
       );
       if (_setuju && _wajahBaru != null) {
-        await _db.gantiWajah(id, [
+        final simpan = _tambahan ? _db.tambahWajah : _db.gantiWajah;
+        await simpan(id, [
           for (final s in _wajahBaru!) s.embedding,
         ], versiModel: FaceEmbedder.versiModel);
       } else if (!_setuju || _hapusWajahLama) {
@@ -160,7 +171,7 @@ class _JamaahFormPageState extends ConsumerState<JamaahFormPage> {
     final ya = await _konfirmasi(
       'Hapus ${_nama.text.trim()}?',
       'Data jamaah dan wajahnya dihapus dari HP ini, lalu dari server saat '
-          'sinkron. Riwayat absensi yang sudah ada tetap tersimpan.',
+          'data dikirim. Riwayat absensi yang sudah ada tetap tersimpan.',
       'Hapus',
     );
     if (!ya) return;
@@ -322,15 +333,18 @@ class _JamaahFormPageState extends ConsumerState<JamaahFormPage> {
                     ),
                   ),
                   const SizedBox(height: 24),
-                  _KartuWajah(
+                  KartuWajah(
                     setuju: _setuju,
                     onSetuju: (v) => setState(() => _setuju = v),
                     wajahTersimpan: _hapusWajahLama ? 0 : _wajahTersimpan,
+                    penuh: _sampelDaftar >= maksSampelDaftar,
                     wajahBaru: _wajahBaru,
+                    tambahan: _tambahan,
                     onDaftar: _daftarkanWajah,
                     onHapus: () => setState(() {
                       if (_wajahBaru != null) {
                         _wajahBaru = null;
+                        _tambahan = false;
                       } else {
                         _hapusWajahLama = true;
                       }
@@ -343,12 +357,16 @@ class _JamaahFormPageState extends ConsumerState<JamaahFormPage> {
   }
 }
 
-class _KartuWajah extends StatelessWidget {
-  const _KartuWajah({
+@visibleForTesting
+class KartuWajah extends StatelessWidget {
+  const KartuWajah({
+    super.key,
     required this.setuju,
     required this.onSetuju,
     required this.wajahTersimpan,
+    this.penuh = false,
     required this.wajahBaru,
+    this.tambahan = false,
     required this.onDaftar,
     required this.onHapus,
   });
@@ -356,8 +374,15 @@ class _KartuWajah extends StatelessWidget {
   final bool setuju;
   final ValueChanged<bool> onSetuju;
   final int wajahTersimpan;
+
+  /// Sampel pendaftaran sudah [maksSampelDaftar]: menambah lagi membuang
+  /// yang paling lama.
+  final bool penuh;
   final List<SidikWajah>? wajahBaru;
-  final VoidCallback onDaftar;
+
+  /// [wajahBaru] menambah wajah lama, bukan menggantikannya.
+  final bool tambahan;
+  final void Function({required bool tambah}) onDaftar;
   final VoidCallback onHapus;
 
   @override
@@ -365,6 +390,7 @@ class _KartuWajah extends StatelessWidget {
     final teks = Theme.of(context).textTheme;
     final warna = Theme.of(context).colorScheme;
     final adaWajah = wajahBaru != null || wajahTersimpan > 0;
+    final bisaTambah = wajahBaru == null && wajahTersimpan > 0;
 
     return Card(
       child: Padding(
@@ -405,8 +431,13 @@ class _KartuWajah extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '${wajahBaru!.length} sampel baru · tersimpan saat kamu '
-                  'tekan Simpan. Foto ini tidak disimpan.',
+                  '${wajahBaru!.length} sampel baru '
+                  '${wajahTersimpan == 0
+                      ? '· tersimpan'
+                      : tambahan
+                      ? 'ditambahkan ke wajah lama'
+                      : 'menggantikan semua wajah lama'} '
+                  'saat kamu tekan Simpan. Foto ini tidak disimpan.',
                   style: teks.bodySmall,
                 ),
               ] else
@@ -420,24 +451,50 @@ class _KartuWajah extends StatelessWidget {
                       color: wajahTersimpan > 0 ? warna.primary : warna.outline,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      wajahTersimpan > 0
-                          ? 'Wajah terdaftar ($wajahTersimpan sampel)'
-                          : 'Wajah belum didaftarkan',
+                    Expanded(
+                      child: Text(
+                        wajahTersimpan > 0
+                            ? 'Wajah terdaftar ($wajahTersimpan sampel)'
+                            : 'Wajah belum didaftarkan',
+                      ),
                     ),
                   ],
                 ),
               const SizedBox(height: 12),
+              if (bisaTambah) ...[
+                Text(
+                  'Sering tidak dikenali di tempat lain? Tambah wajah di '
+                  'tempat itu. '
+                  '${penuh ? 'Sampel sudah penuh, jadi yang paling lama diganti.' : 'Wajah lama tetap dipakai.'}',
+                  style: teks.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => onDaftar(tambah: true),
+                    icon: const Icon(Icons.add_a_photo_outlined),
+                    label: const Text('Tambah wajah'),
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
               Row(
                 children: [
                   Expanded(
-                    child: FilledButton.tonalIcon(
-                      onPressed: onDaftar,
-                      icon: const Icon(Icons.camera_alt_outlined),
-                      label: Text(
-                        adaWajah ? 'Daftar ulang' : 'Daftarkan wajah',
-                      ),
-                    ),
+                    child: bisaTambah
+                        ? OutlinedButton.icon(
+                            onPressed: () => onDaftar(tambah: false),
+                            icon: const Icon(Icons.restart_alt),
+                            label: const Text('Daftar ulang dari awal'),
+                          )
+                        : FilledButton.tonalIcon(
+                            onPressed: () => onDaftar(tambah: tambahan),
+                            icon: const Icon(Icons.camera_alt_outlined),
+                            label: Text(
+                              adaWajah ? 'Scan ulang' : 'Daftarkan wajah',
+                            ),
+                          ),
                   ),
                   if (adaWajah) ...[
                     const SizedBox(width: 8),

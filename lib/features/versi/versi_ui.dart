@@ -204,7 +204,9 @@ class KartuVersi extends ConsumerWidget {
     final teks = Theme.of(context).textTheme;
     final w = Theme.of(context).colorScheme;
     final info = ref.watch(infoVersiProvider).value;
-    return Card(
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      color: w.surfaceContainerLow,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(

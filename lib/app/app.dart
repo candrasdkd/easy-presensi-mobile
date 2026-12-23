@@ -22,15 +22,15 @@ class AbsensiApp extends StatelessWidget {
         useMaterial3: true,
       ),
       home: SupabaseConfig.siap
-          ? const _GerbangAplikasi()
+          ? const GerbangAplikasi()
           : const _KonfigurasiBelumAda(),
     );
   }
 }
 
 /// Login dulu → atur PIN (sekali) → beranda.
-class _GerbangAplikasi extends ConsumerWidget {
-  const _GerbangAplikasi();
+class GerbangAplikasi extends ConsumerWidget {
+  const GerbangAplikasi({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {

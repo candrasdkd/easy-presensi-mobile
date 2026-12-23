@@ -38,7 +38,7 @@ Dibuat dengan Flutter, gratis dijalankan: Supabase free tier untuk server, ML Ki
 
 | | |
 | --- | --- |
-| 📷 **Scan wajah otomatis** | Kamera menyala terus; setiap jamaah yang lewat dikenali dan dicatat. Bisa wajib kedip (anti foto). |
+| 📷 **Scan wajah otomatis** | Kamera menyala terus; setiap jamaah yang lewat dikenali dan dicatat. Bisa wajib kedip (anti foto), dan ada nada untuk berhasil, sudah absen, dan gagal. |
 | 📴 **Offline dulu** | Semua dicatat di database HP. Internet hanya perlu saat sinkron. |
 | 🔁 **Banyak HP, tanpa duplikat** | HP minggu ini boleh beda dengan minggu lalu. Kunci `(jamaah, tanggal)` menjamin satu orang satu kali per tanggal. |
 | 🧑‍🤝‍🧑 **Data jamaah dari sensus** | Impor Excel/CSV dari EasySabil (ID sensus, nama panggilan, kelompok, jenjang). Impor ulang aman, tidak membuat duplikat. |
@@ -49,7 +49,7 @@ Dibuat dengan Flutter, gratis dijalankan: Supabase free tier untuk server, ML Ki
 | 📶 **Kartu Siap offline** | Dashboard menunjukkan apa yang sudah/belum siap supaya scan jalan tanpa internet. |
 | 🆙 **Satu versi dengan web** | Android & web memakai nomor versi yang sama. Perangkat yang tertinggal diberi tahu untuk update. |
 | 🍏 **iPhone lewat web** | Versi web (PWA) memakai server dan model wajah yang sama: [easy-presensi-web](https://github.com/candrasdkd/easy-presensi-web). |
-| 🔒 **PIN admin** | Menu jamaah, laporan, pengaturan, dan keluar dari mode scan dilindungi PIN. |
+| 🔒 **PIN admin** | Menu jamaah, laporan, pengaturan, absen manual, dan keluar dari mode scan dilindungi PIN. |
 
 ## Cara kerja
 
@@ -69,7 +69,7 @@ flowchart LR
 1. **Master data** (jamaah + sidik wajah) ada di Supabase dan diunduh ke setiap HP.
 2. Saat pengajian, admin **membuka sesi** dan menyalakan **mode scan**. Jamaah tidak perlu "checkout"; admin yang menutup sesi.
 3. Setiap scan dicocokkan di HP dengan semua sampel wajah. Kalau yakin, absensi langsung tercatat.
-4. Kapan saja ada internet, **sinkron** mengunggah absensi dan mengunduh perubahan dari HP lain.
+4. Setelah selesai, admin menekan **Kirim sekarang** supaya absensi masuk ke server. Perubahan dari HP lain diambil otomatis.
 5. Rekap bisa dilihat di **Laporan**, diekspor ke Excel, atau dikirim ke **EasySabil**.
 
 ## Teknologi
@@ -163,7 +163,7 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 
 1. **Login** dengan email pengurus yang dibuat di Supabase.
 2. **Atur PIN admin** 6 digit. PIN hanya tersimpan di HP itu (hash + salt) dan dipakai untuk menu penting.
-3. Buka **Sinkron & upload** supaya data jamaah dan wajah dari server terunduh.
+3. Tunggu data jamaah dan wajah diambil dari server (otomatis), atau tekan **Ambil data** di beranda.
 
 **Data jamaah**
 
@@ -182,14 +182,14 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
    | Status aktif | `Status Keaktifan`, `Aktif` (baris non-aktif dilewati) |
 
    Pratinjau menunjukkan baris baru / diperbarui / sama / dilewati sebelum disimpan. Jamaah dicocokkan lewat **ID sensus**, lalu nama, jadi impor ulang tidak membuat duplikat.
-5. **Daftarkan wajah** setiap jamaah (perlu persetujuan biometrik). Ikuti arahan di layar: lurus → toleh kiri → toleh kanan → dongak → tunduk. Daftarkan di lokasi pengajian kalau bisa, supaya cahayanya sama.
+5. **Daftarkan wajah** setiap jamaah (perlu persetujuan biometrik). Ikuti arahan di layar: lurus → toleh kiri → toleh kanan → dongak → tunduk. Daftarkan di lokasi pengajian kalau bisa, dengan wajah menghadap cahaya. Kalau jamaah absen di beberapa tempat, pakai **Tambah wajah** di tiap tempat.
 
 **Setiap pengajian**
 
 6. Di beranda, **Buka sesi** → **Mulai scan absensi**. Letakkan HP di depan pintu masuk.
-7. Jamaah berdiri di depan kamera sampai namanya muncul. Yang tidak dikenali bisa diabsen **manual** dari halaman sesi.
+7. Jamaah berdiri di depan kamera sampai namanya muncul. Yang tidak dikenali bisa diabsen **manual** dari halaman sesi (minta PIN sekali, lalu lagi setelah app ke latar).
 8. Keluar dari mode scan dan **Tutup sesi** perlu PIN.
-9. **Sinkron** setelah selesai (atau kapan saja ada internet).
+9. Tekan **Kirim sekarang** saat sesi ditutup, atau nanti dari kartu **Kirim data** di beranda saat ada internet.
 10. Opsional: **Laporan → pilih tanggal → Kirim ke EasySabil**.
 
 ---
@@ -202,12 +202,25 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 - **Pencocokan.** Skor = kemiripan kosinus tertinggi dengan sampel tiap jamaah. **Hadir** kalau skor ≥ **ambang** (bawaan 0,75) **dan** unggul ≥ **selisih** (0,10) dari jamaah kedua. Kalau orang kedua terlalu dekat, hasilnya "Kurang yakin" dan diminta scan ulang.
 - **Beberapa frame per scan.** Frame pertama yang sangat yakin (≥ ambang + 0,05) langsung diputuskan. Kalau belum, diambil sampai 3 frame berturut-turut dan dipakai yang terbaik. Kalau frame-frame menunjuk orang berbeda → "Kurang yakin", tidak menebak.
 - **5 sampel pendaftaran.** Lurus, kiri, kanan, dongak, tunduk; supaya jamaah yang sedikit menoleh, mendongak, atau menunduk tetap dikenali.
+- **Tambah wajah.** Di halaman ubah jamaah, **Tambah wajah** menyimpan 5 sampel dari tempat atau cahaya lain tanpa menghapus yang lama (maksimal 15 sampel pendaftaran = 3 tempat; lebih dari itu yang paling lama diganti). Kalau wajahnya kurang mirip dengan sampel lama (< 0,50), pengurus diminta memastikan orangnya benar. **Daftar ulang dari awal** menghapus semua sampel lama.
+- **Cek cahaya.** Terlalu gelap, membelakangi cahaya, terlalu silau, atau cahaya hanya dari samping. Saat mendaftar, pengambilan ditahan paling lama 6 detik lalu tetap bisa lanjut dengan catatan. Saat absen, cahaya tidak pernah menolak; sarannya hanya muncul kalau wajah gagal dikenali. Angka batasnya ada di `lib/core/face/cahaya.dart` (web: `src/lib/wajah/cahaya.ts`, harus sama).
+- **Skor saat gagal.** Kartu hasil menampilkan misalnya "Kemiripan 0.71 · perlu 0.75", tanpa menyebut nama.
 - **Sampel belajar otomatis.** Absen baru yang sangat yakin (≥ ambang + 0,07 dan unggul ≥ selisih + 0,05) disimpan sebagai sampel `otomatis`, maksimal **5 per jamaah** (yang paling lama diganti). Sampel pendaftaran tidak pernah diganti otomatis; sidik yang hampir sama (≥ 0,93) dengan sampel yang ada tidak disimpan; daftar ulang wajah menghapus semua sampel otomatis.
+- **Suara saat absen**: dua nada naik = berhasil, satu nada = sudah absen, dua nada turun = gagal. Lewat volume media, jadi tetap bunyi di mode senyap. Nadanya dibuat `scripts/buat_suara.py`.
 - **Wajib kedip** (opsional, di Pengaturan): jamaah harus berkedip dulu supaya foto di layar HP tidak bisa dipakai absen.
 - **Layar & baterai.** Layar dikunci tetap menyala selama mode scan. Tanpa wajah selama 30 detik (bisa diatur), kamera dimatikan dan tampil tombol besar **"Klik Untuk Absensi"** dengan jam dan jumlah hadir.
 - **Cek wajah ganda.** Saat mendaftar, wajah dicocokkan dengan jamaah lain supaya satu wajah tidak terdaftar di dua nama.
 
-### Sinkron
+### Kirim & ambil data
+
+Di layar hanya ada dua istilah: **kirim** (HP → server) dan **ambil** (server → HP).
+
+- **Kirim selalu ditekan sendiri.** Absen, wajah, dan jamaah dari HP ini tidak pernah terkirim sendiri. Kartu di beranda menyebut jumlah dan jenisnya, misalnya "13 data belum dikirim · 12 absen · 1 sesi". Wajah dihitung per orang, bukan per sampel.
+- **Ambil jalan otomatis**: saat app dibuka, saat internet menyala lagi, dan tiap 5 menit. Selama masih ada data yang belum dikirim, pengambilan otomatis tidak mengubah tulisan di kartu.
+- **Kalau gagal kirim**, sebabnya tetap tampil sampai data dikirim lagi.
+- Status dan tulisannya diatur satu tempat: `lib/features/sinkron/keadaan_kirim.dart` (web: `keadaanKirim` di `src/lib/data/otomatis.ts`, harus sama).
+
+Di balik layar:
 
 - **Urutan:** unduh dulu (jamaah → wajah → sesi → absensi), lalu upload baris yang belum terupload.
 - **Inkremental:** tiap tabel punya kursor `updated_at` (jam server), jadi hanya perubahan baru yang diunduh.
@@ -219,13 +232,13 @@ adb install -r build/app/outputs/flutter-apk/app-release.apk
 
 Menu **Laporan** (pakai PIN), per bulan:
 
-- ringkasan: jumlah pertemuan, rata-rata hadir, persentase kehadiran, grafik hadir per pertemuan;
-- **Per jamaah**: titik hadir per tanggal dan persentase, urut "paling rajin" atau nama, filter jenjang;
-- **Per pertemuan**: hadir, scan wajah, manual; ketuk untuk melihat siapa saja dan jam masuknya.
+- **ringkasan**: rata-rata yang hadir, persentasenya, dan jumlah pertemuan;
+- **Pertemuan**: jumlah hadir tiap tanggal; ketuk untuk melihat siapa yang hadir (jam dan caranya) dan siapa yang tidak;
+- **Jamaah**: cari nama, saring menurut jenjang atau kelompok (Rajin 75% ke atas, Kadang 50–74%, Jarang di bawah 50%, Belum hadir), dan urutkan; ketuk nama untuk melihat kehadirannya per tanggal.
 
-Satu tanggal = satu pertemuan walaupun dibuka di beberapa HP. Laporan dihitung dari data di HP, jadi **sinkron dulu** supaya absen dari HP lain ikut.
+Satu tanggal = satu pertemuan walaupun dibuka di beberapa HP. Laporan dihitung dari data di HP, jadi **ambil data terbaru dulu** supaya absen dari HP lain ikut.
 
-Tombol **Excel** membuat `Laporan_Absensi_YYYY-MM.xlsx` lalu membuka menu Bagikan Android:
+Tombol **Bagikan Excel** membuat `Laporan_Absensi_YYYY-MM.xlsx` lalu membuka menu Bagikan Android:
 
 | Lembar | Isi |
 | --- | --- |
@@ -238,7 +251,7 @@ Tombol **Excel** membuat `Laporan_Absensi_YYYY-MM.xlsx` lalu membuka menu Bagika
 Kehadiran dikirim ke absensi web EasySabil: dokumen `attendance_sessions/{tanggal}__{slug-kelompok}`, field `records.{ID sensus} = {status: "H", time: "HH:mm"}`.
 
 1. **Pengaturan → EasySabil → Hubungkan akun EasySabil**, login dengan akun pengurus EasySabil. Password tidak disimpan, hanya token sesi. Akun yang belum disetujui/aktif ditolak.
-2. **Laporan → Per pertemuan → ketuk tanggal → Kirim ke EasySabil.**
+2. **Laporan → Pertemuan → ketuk tanggal → Kirim ke EasySabil.**
 
 Aturan:
 
@@ -255,6 +268,7 @@ Menu **Pengaturan** (pakai PIN), tersimpan per HP:
 | Pengaturan | Bawaan |
 | --- | --- |
 | Wajib kedip | Mati |
+| Suara saat absen | Nyala |
 | Ketelitian (ambang skor, 0,60–0,90) | 0,75 |
 | Kamera istirahat setelah | 30 detik (15 detik – 2 menit, atau tidak pernah) |
 | Uji scan wajah | Melihat skor kemiripan untuk kalibrasi ketelitian |
@@ -272,9 +286,9 @@ Kartu **Siap offline** di dashboard (ketuk untuk melihat rincian):
 | Syarat | Wajib? | Keterangan |
 | --- | --- | --- |
 | Model pengenal wajah | ✅ selalu siap | ML Kit (versi *bundled*) dan MobileFaceNet ikut di dalam APK, tidak perlu diunduh. |
-| Data jamaah & wajah | wajib | Minimal satu kali sinkron. Kalau belum ada, kartu kuning dan tombol **Sinkron sekarang** muncul. |
-| Sinkron hari ini | anjuran | Supaya wajah yang baru didaftarkan di HP lain ikut dikenali. |
-| Absen tanpa internet | ✅ | Tersimpan di HP, terupload saat sinkron berikutnya. |
+| Data jamaah & wajah | wajib | Minimal sekali diambil dari server. Kalau belum ada, kartu kuning dan tombol **Ambil data terbaru** muncul. |
+| Data terbaru | anjuran | Supaya wajah yang baru didaftarkan di HP lain ikut dikenali. |
+| Absen tanpa internet | ✅ | Tersimpan di HP, dikirim nanti saat ada internet. |
 
 Login Supabase dan PIN tersimpan di HP, jadi aplikasi tetap bisa dibuka tanpa internet.
 
@@ -287,7 +301,7 @@ Satu nomor versi untuk app Android dan [web](https://github.com/candrasdkd/easy-
   - Versi lebih lama dari `versi_terbaru` → modal **"Versi baru tersedia"** saat app dibuka, lalu spanduk **"Versi X tersedia"** di beranda. Versi sama → tidak muncul apa-apa. Tombol **Update** membuka halaman app di Play Store (atau `url_android` kalau diisi). Web menampilkan tombol **Muat ulang**.
   - Versi di bawah `versi_minimal` → spanduk merah **"Wajib update"**, scan dan sinkron dikunci. Naikkan `versi_minimal` hanya kalau format data atau model wajah berubah.
 - **Tabel `perangkat`**: setiap HP/browser melaporkan versinya saat sinkron. App hanya mengirim versinya sendiri dan tidak mengambil daftar perangkat lain; daftarnya bisa dilihat di Supabase (Table Editor → `perangkat`).
-- Tombol **Terbitkan X sebagai versi terbaru** (di halaman Sinkron) muncul kalau versi HP ini lebih baru dari yang tercatat di server.
+- Tombol **Terbitkan X sebagai versi terbaru** (di Pengaturan, paling bawah) muncul kalau versi HP ini lebih baru dari yang tercatat di server.
 
 ## Versi web untuk iPhone
 
@@ -303,7 +317,7 @@ Di iPhone: buka alamat web di **Safari → Bagikan → Tambah ke Layar Utama**, 
 - **Persetujuan biometrik** wajib sebelum wajah didaftarkan, dan data wajah seorang jamaah bisa dihapus kapan saja (misalnya kalau persetujuannya dicabut) tanpa menghapus data jamaahnya (sesuai semangat UU PDP).
 - **Supabase:** semua tabel memakai Row Level Security, hanya user yang terdaftar di tabel `admin` yang bisa membaca/menulis. Aplikasi hanya memakai *publishable key*; pendaftaran user baru dimatikan.
 - **Mode coba:** akun yang login tapi tidak ada di tabel `admin` (misalnya akun penguji Google Play) tetap bisa mencoba semua fitur, dengan data hanya di HP itu. App mengecek `is_admin()` saat online dan menyimpan hasilnya per akun, sehingga tetap tahu statusnya saat offline. Sinkron diganti keterangan, bukan error.
-- **PIN admin** disimpan sebagai hash SHA-256 + salt, tidak pernah dikirim ke server.
+- **PIN admin** disimpan sebagai hash PBKDF2-SHA256 (20.000 putaran) + salt, tidak pernah dikirim ke server. Selama dialog PIN terbuka di mode scan, wajah tidak dibaca.
 - **EasySabil:** hak tulis tetap ditentukan aturan Firestore EasySabil; aplikasi hanya menyimpan refresh token, bukan password.
 - File rahasia (`env.json`, `android/key.properties`, `*.jks`) ada di `.gitignore`.
 
@@ -330,7 +344,7 @@ Setelah itu:
 
 1. Commit & push kedua repo. Web langsung tayang di Vercel.
 2. Upload `build/app/outputs/bundle/release/app-release.aab` ke Play Console, tunggu sampai tayang.
-3. Buka app versi baru → **Sinkron → Terbitkan &lt;versi&gt; sebagai versi terbaru**. Jangan sebelum tayang di Play Store, supaya tombol Update tidak membuka versi lama.
+3. Buka app versi baru → **Pengaturan → Terbitkan &lt;versi&gt; sebagai versi terbaru**. Jangan sebelum tayang di Play Store, supaya tombol Update tidak membuka versi lama.
 
 ### Kunci tanda tangan
 
@@ -358,7 +372,7 @@ fvm flutter build apk --release --split-per-abi --dart-define-from-file=env.json
 
 Versi diatur oleh `scripts/rilis.sh`; jangan ubah `version:` di `pubspec.yaml` secara manual supaya tetap sama dengan web.
 
-> **Pindah dari kunci debug ke kunci rilis / Play Store:** Android menolak update dengan kunci berbeda. Di setiap HP, **sinkron dulu sampai "Belum terupload 0"**, lalu hapus aplikasi lama dan pasang APK baru. Data jamaah dan wajah akan terunduh lagi dari server.
+> **Pindah dari kunci debug ke kunci rilis / Play Store:** Android menolak update dengan kunci berbeda. Di setiap HP, **kirim dulu sampai "Semua data sudah terkirim"**, lalu hapus aplikasi lama dan pasang APK baru. Data jamaah dan wajah akan terunduh lagi dari server.
 
 ---
 
@@ -424,10 +438,10 @@ Semua HP harus memakai file model yang sama persis. Kalau `mobilefacenet.tflite`
 
 | Masalah | Coba |
 | --- | --- |
-| Wajah sering "tidak dikenali" | Daftar ulang wajah di lokasi pengajian; cek skor di **Pengaturan → Uji scan wajah**; turunkan ketelitian sedikit (mis. 0,72). |
+| Wajah sering "tidak dikenali" | Lihat angka di kartu merah. **Nyaris** (mis. 0,70 dari 0,75): cahaya atau posisi berbeda dari saat daftar; ubah jamaah → **Tambah wajah** di tempat itu, menghadap cahaya. **Jauh** (mis. 0,40): kemungkinan data wajahnya belum ada di HP ini; tekan **Kirim sekarang** di HP pendaftar, lalu **Ambil data terbaru** di HP ini. |
 | Sering "Kurang yakin" | Dua jamaah wajahnya mirip. Daftar ulang keduanya dengan cahaya baik; jangan turunkan selisih. |
-| Absen dari HP lain tidak muncul di laporan | Sinkron dulu di kedua HP. |
-| Sinkron gagal "column … does not exist" | Ada file di `supabase/migrations/` yang belum dijalankan di server. |
+| Absen dari HP lain tidak muncul di laporan | Tekan **Kirim sekarang** di HP itu, lalu **Ambil data terbaru** di HP ini. |
+| Gagal kirim: "Server belum siap menerima data ini" | Ada file di `supabase/migrations/` yang belum dijalankan di server. |
 | Kirim ke EasySabil: "tidak punya izin untuk kelompok ini" | Akun EasySabil level kelompok hanya bisa mengisi kelompoknya sendiri; pakai akun level desa. |
 | Kirim ke EasySabil: "N jamaah tidak punya ID sensus" | Impor ulang Excel sensus yang berisi kolom ID Sensus. |
 | `adb install` gagal *INSTALL_FAILED_UPDATE_INCOMPATIBLE* | APK ditandatangani kunci berbeda; lihat [Kunci tanda tangan](#kunci-tanda-tangan). |

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/face/alur_pose.dart';
+import '../../core/face/cahaya.dart';
 import '../../core/face/face_detector.dart';
 import '../../core/face/face_scan_controller.dart';
 import '../../core/face/liveness.dart';
@@ -34,6 +35,7 @@ class _DaftarWajahPageState extends State<DaftarWajahPage> {
   late final FaceScanController _kamera;
   final _alur = AlurPose();
   final _kedip = DetektorKedip();
+  final _cahaya = PenjagaCahaya();
   late bool _sudahKedip;
 
   final _hasil = <SidikWajah>[];
@@ -68,6 +70,7 @@ class _DaftarWajahPageState extends State<DaftarWajahPage> {
 
     if (!info.layak) {
       _alur.ulangiStabil();
+      if (info.masalah == MasalahWajah.tidakAda) _cahaya.periksa(null);
       _ubah(
         pesanMasalah(info.masalah!),
         info.masalah == MasalahWajah.tidakAda
@@ -75,6 +78,17 @@ class _DaftarWajahPageState extends State<DaftarWajahPage> {
             : StatusBingkai.sesuaikan,
       );
       return false;
+    }
+
+    // Semua pose diambil di tempat yang sama, jadi cukup dicek di pose
+    // pertama; saat menoleh, bayangan di satu sisi wajah itu wajar.
+    if (_alur.langkah == 0) {
+      final cahaya = _cahaya.periksa(info.cahaya?.masalah);
+      if (cahaya != null) {
+        _alur.ulangiStabil();
+        _ubah(pesanCahaya(cahaya), StatusBingkai.sesuaikan);
+        return false;
+      }
     }
 
     if (!_sudahKedip) {
@@ -129,6 +143,7 @@ class _DaftarWajahPageState extends State<DaftarWajahPage> {
   void _ulangi() {
     _alur.ulang();
     _kedip.reset();
+    _cahaya.reset();
     _hasil.clear();
     _sudahKedip = !widget.wajibKedip;
     _kamera.sudutMaksimalY = _alur.sudutMaksimalY;
@@ -198,6 +213,18 @@ class _DaftarWajahPageState extends State<DaftarWajahPage> {
             textAlign: TextAlign.center,
             style: teks.bodySmall,
           ),
+          if (_cahaya.dilewati != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Cahayanya kurang baik, jadi wajah ini bisa sulit dikenali '
+              'nanti. Kalau bisa, tekan Ulangi di tempat yang lebih terang '
+              'dengan wajah menghadap cahaya.',
+              textAlign: TextAlign.center,
+              style: teks.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           Row(
             children: [

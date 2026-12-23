@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/face/cahaya.dart';
 import '../../core/face/face_detector.dart';
 import '../../core/face/face_matcher.dart';
 import '../../core/face/face_scan_controller.dart';
@@ -32,6 +33,7 @@ class _CocokkanWajahPageState extends ConsumerState<CocokkanWajahPage> {
   Float32List? _sidik;
   Uint8List? _pratinjau;
   int? _durasiMs;
+  NilaiCahaya? _cahaya;
 
   @override
   void initState() {
@@ -87,6 +89,7 @@ class _CocokkanWajahPageState extends ConsumerState<CocokkanWajahPage> {
     _ubah('Tahan…', StatusBingkai.pas);
     if (_stabil < 2) return false;
     _stabil = 0;
+    _cahaya = info.cahaya;
     return true;
   }
 
@@ -223,6 +226,12 @@ class _CocokkanWajahPageState extends ConsumerState<CocokkanWajahPage> {
               ].join(' · '),
               style: teks.bodySmall,
             ),
+            if (_cahaya != null)
+              Text(
+                'Cahaya: $_cahaya'
+                '${_cahaya!.masalah == null ? '' : ' · ${pesanCahaya(_cahaya!.masalah!)}'}',
+                style: teks.bodySmall,
+              ),
           ],
           const SizedBox(height: 16),
           FilledButton.icon(

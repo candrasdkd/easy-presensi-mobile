@@ -10,6 +10,7 @@ import '../../core/format.dart';
 import '../../core/supabase_client.dart';
 import '../../core/ui/komponen.dart';
 import '../auth/minta_pin.dart';
+import '../sinkron/sinkron_page.dart';
 import '../versi/versi_ui.dart';
 import 'absensi_scan_page.dart';
 
@@ -79,36 +80,70 @@ class _SesiPageState extends ConsumerState<SesiPage> {
   bool _tabHadir = false;
   String _cari = '';
 
+  /// PIN admin sudah dimasukkan, jadi absen manual berikutnya tidak perlu
+  /// PIN lagi. Berlaku selama halaman ini terbuka, sampai app ke latar atau
+  /// masuk mode scan (HP bisa berpindah tangan).
+  bool _izinManual = false;
+  late final AppLifecycleListener _siklus;
+
   AppDatabase get _db => ref.read(databaseProvider);
 
-  Future<void> _scan(SesiRow s) => Navigator.of(
-    context,
-  ).push(MaterialPageRoute<void>(builder: (_) => AbsensiScanPage(sesi: s)));
+  @override
+  void initState() {
+    super.initState();
+    _siklus = AppLifecycleListener(onHide: () => _izinManual = false);
+  }
+
+  @override
+  void dispose() {
+    _siklus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scan(SesiRow s) async {
+    _izinManual = false;
+    final lewatPin = await Navigator.of(
+      context,
+    ).push(MaterialPageRoute<bool>(builder: (_) => AbsensiScanPage(sesi: s)));
+    // Keluar dari mode scan sudah memakai PIN.
+    if (lewatPin ?? false) _izinManual = true;
+  }
 
   Future<void> _absenManual(SesiRow s, KehadiranJamaah k) async {
-    final ya = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text('Absen manual: ${k.jamaah.namaTampil}?'),
-        content: Text(
-          k.punyaWajah
-              ? 'Jamaah ini sudah punya data wajah. Gunakan absen manual hanya '
-                    'kalau scan gagal.'
-              : 'Jamaah ini belum punya data wajah.',
+    final judul = 'Absen manual: ${k.jamaah.namaTampil}?';
+    final keterangan = k.punyaWajah
+        ? 'Jamaah ini sudah punya data wajah. Gunakan absen manual hanya '
+              'kalau scan gagal.'
+        : 'Jamaah ini belum punya data wajah.';
+    if (_izinManual) {
+      final ya = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(judul),
+          content: Text(keterangan),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Batal'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Catat hadir'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Catat hadir'),
-          ),
-        ],
-      ),
-    );
-    if (ya != true) return;
+      );
+      if (ya != true) return;
+    } else {
+      final ok = await mintaPin(
+        context,
+        ref,
+        judul: judul,
+        keterangan: keterangan,
+      );
+      if (!ok) return;
+      _izinManual = true;
+    }
     final h = await _db.absen(s, k.jamaah.id, cara: 'manual');
     if (!mounted) return;
     HapticFeedback.mediumImpact();
@@ -130,7 +165,7 @@ class _SesiPageState extends ConsumerState<SesiPage> {
     if (a.statusUpload != 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Sudah terupload ke server, tidak bisa dibatalkan.'),
+          content: Text('Sudah terkirim ke server, tidak bisa dibatalkan.'),
         ),
       );
       return;
@@ -183,7 +218,9 @@ class _SesiPageState extends ConsumerState<SesiPage> {
     if (!ok || !mounted) return;
     await _db.tutupSesi(s.id);
     if (!mounted) return;
-    await showDialog<void>(
+    final modeCoba = ref.read(modeCobaProvider).value ?? false;
+    final online = ref.read(layananSinkronProvider).status.online;
+    final kirim = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         icon: const Icon(Icons.task_alt),
@@ -194,17 +231,43 @@ class _SesiPageState extends ConsumerState<SesiPage> {
           '• Scan wajah: ${r.lewatWajah}\n'
           '• Manual: ${r.manual}\n'
           'Tidak hadir: ${r.tidakHadir}\n\n'
-          'Data tersimpan di HP dan siap diupload (menu Sinkron).',
+          '${modeCoba
+              ? 'Data tersimpan di HP ini.'
+              : online
+              ? 'Data masih di HP ini. Kirim ke server sekarang?'
+              : 'Data tersimpan di HP ini. Kirim dari beranda saat sudah ada '
+                    'internet.'}',
         ),
         actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(c),
-            child: const Text('Oke'),
-          ),
+          if (modeCoba || !online)
+            FilledButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Oke'),
+            )
+          else ...[
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('Nanti'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Kirim sekarang'),
+            ),
+          ],
         ],
       ),
     );
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    final nav = Navigator.of(context);
+    if (kirim == true) {
+      await nav.pushReplacement(
+        MaterialPageRoute<void>(
+          builder: (_) => const SinkronPage(langsungKirim: true),
+        ),
+      );
+    } else {
+      nav.pop();
+    }
   }
 
   @override

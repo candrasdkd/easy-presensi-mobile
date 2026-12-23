@@ -70,6 +70,19 @@ double cosineSimilarity(List<double> a, List<double> b) {
   return dot / (math.sqrt(na) * math.sqrt(nb));
 }
 
+/// Kemiripan tertinggi antara salah satu [a] dan salah satu [b], atau null
+/// kalau salah satunya kosong.
+double? kemiripanTertinggi(Iterable<Float32List> a, Iterable<Float32List> b) {
+  double? tertinggi;
+  for (final x in a) {
+    for (final y in b) {
+      final s = cosineSimilarity(x, y);
+      if (tertinggi == null || s > tertinggi) tertinggi = s;
+    }
+  }
+  return tertinggi;
+}
+
 /// Aturan keputusan (rancangan, bagian "Alur scan wajah"):
 /// skor jamaah = skor tertinggi dari semua sampelnya; hadir kalau
 /// skor ≥ [ambang] DAN selisih dengan jamaah kedua ≥ [selisihMinimal].
@@ -105,6 +118,26 @@ class FaceMatcher {
     }
     return StatusCocok.hadir;
   }
+}
+
+/// Penjelasan angka untuk hasil yang gagal, supaya pengurus tahu nyaris lolos
+/// atau jauh. Tanpa nama, karena layarnya terlihat semua orang.
+/// Null kalau tidak ada yang bisa dijelaskan.
+String? rincianSkor(HasilCocok h, FaceMatcher m) {
+  // Dipotong, bukan dibulatkan: 0,748 tidak boleh tampil "0.75 · perlu 0.75".
+  String angka(double s) =>
+      ((s * 100 + 1e-6).floorToDouble() / 100).toStringAsFixed(2);
+  final t = h.terbaik;
+  if (t == null) return null;
+  return switch (h.status) {
+    StatusCocok.hadir => null,
+    StatusCocok.tidakDikenali =>
+      'Kemiripan ${angka(t.skor)} · perlu ${angka(m.ambang)}',
+    StatusCocok.ragu =>
+      h.kedua == null
+          ? 'Kemiripan ${angka(t.skor)}'
+          : 'Kemiripan ${angka(t.skor)} · orang kedua ${angka(h.kedua!.skor)}',
+  };
 }
 
 /// Apakah hasil [h] cukup meyakinkan untuk dijadikan sampel otomatis:

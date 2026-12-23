@@ -28,6 +28,10 @@ class KodeSudahDipakai implements Exception {
 /// Batas sampel wajah otomatis per jamaah.
 const maksSampelOtomatis = 5;
 
+/// Batas sampel pendaftaran per jamaah: 3 tempat × 5 pose. Dibatasi karena
+/// makin banyak sampel, makin besar peluang orang lain ikut mirip.
+const maksSampelDaftar = 15;
+
 extension JamaahDb on AppDatabase {
   Stream<List<JamaahDenganWajah>> pantauJamaah() =>
       customSelect(
@@ -105,6 +109,38 @@ extension JamaahDb on AppDatabase {
     required String versiModel,
   }) => transaction(() async {
     await _hapusWajahAktif(idJamaah);
+    await _sisipSampelDaftar(idJamaah, sidik, versiModel);
+  });
+
+  /// Menambah [sidik] dari tempat/cahaya lain TANPA menghapus sampel yang
+  /// sudah ada, supaya jamaah dikenali di semua tempat itu. Kalau sampel
+  /// pendaftarannya lebih dari [maks], yang paling lama dibuang.
+  Future<void> tambahWajah(
+    String idJamaah,
+    List<Float32List> sidik, {
+    required String versiModel,
+    int maks = maksSampelDaftar,
+  }) => transaction(() async {
+    final lama =
+        await (select(wajah)
+              ..where(
+                (t) =>
+                    t.idJamaah.equals(idJamaah) &
+                    t.deleted.equals(false) &
+                    t.sumber.equals('daftar') &
+                    t.versiModel.equals(versiModel),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.updatedAt)]))
+            .get();
+    await _sisipSampelDaftar(idJamaah, sidik, versiModel);
+    await _buangSampel(lama, lama.length + sidik.length - maks);
+  });
+
+  Future<void> _sisipSampelDaftar(
+    String idJamaah,
+    List<Float32List> sidik,
+    String versiModel,
+  ) async {
     final sekarang = DateTime.now();
     for (final e in sidik) {
       await into(wajah).insert(
@@ -117,7 +153,21 @@ extension JamaahDb on AppDatabase {
         ),
       );
     }
-  });
+  }
+
+  /// Buang [jumlah] sampel pertama dari [urut] (paling lama di depan).
+  Future<void> _buangSampel(List<WajahRow> urut, int jumlah) async {
+    for (final w in urut.take(jumlah < 0 ? 0 : jumlah)) {
+      await (update(wajah)..where((t) => t.id.equals(w.id))).write(
+        WajahCompanion(
+          deleted: const Value(true),
+          embedding: Value(Uint8List(0)),
+          updatedAt: Value(DateTime.now()),
+          statusUpload: const Value(0),
+        ),
+      );
+    }
+  }
 
   /// Menyimpan [sidik] dari scan absensi yang sangat yakin sebagai sampel
   /// 'otomatis', supaya wajah makin dikenali di kondisi nyata (cahaya,
@@ -161,17 +211,7 @@ extension JamaahDb on AppDatabase {
     );
     final otomatis = ada.where((w) => w.sumber == 'otomatis').toList()
       ..sort((a, b) => a.updatedAt.compareTo(b.updatedAt));
-    final lebih = otomatis.length + 1 - maks;
-    for (final w in otomatis.take(lebih < 0 ? 0 : lebih)) {
-      await (update(wajah)..where((t) => t.id.equals(w.id))).write(
-        WajahCompanion(
-          deleted: const Value(true),
-          embedding: Value(Uint8List(0)),
-          updatedAt: Value(sekarang),
-          statusUpload: const Value(0),
-        ),
-      );
-    }
+    await _buangSampel(otomatis, otomatis.length + 1 - maks);
     return true;
   });
 

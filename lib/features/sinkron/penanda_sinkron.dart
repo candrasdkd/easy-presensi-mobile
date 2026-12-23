@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../app/providers.dart';
 import '../../core/format.dart';
 import '../../core/sinkron/layanan_sinkron.dart';
+import 'galat_sinkron.dart';
 import 'sinkron_page.dart';
 
 enum JenisPenanda { online, menyinkron, offline, tanpaInternet, gagal }
@@ -25,7 +26,7 @@ class Penanda {
     if (s.berjalan) {
       return Penanda(
         JenisPenanda.menyinkron,
-        'Menyinkron',
+        s.kirim ? 'Mengirim' : 'Memperbarui',
         s.kabar ?? 'Menghubungi server…',
       );
     }
@@ -50,8 +51,8 @@ class Penanda {
             )
           : const Penanda(
               JenisPenanda.gagal,
-              'Gagal sinkron',
-              'Ketuk untuk lihat sebabnya',
+              'Ada masalah',
+              'Lihat Kirim data di beranda',
             );
     }
     final kapan = s.selesai ?? terakhir;
@@ -59,9 +60,9 @@ class Penanda {
       JenisPenanda.online,
       'Online',
       belum > 0
-          ? '$belum data belum dikirim · ketuk Sinkron'
+          ? '$belum data belum dikirim'
           : kapan == null
-          ? 'Belum pernah sinkron'
+          ? 'Belum ada data dari server'
           : 'Diperbarui ${formatRelatif(kapan, sekarang: sekarang)}',
     );
   }
@@ -69,7 +70,7 @@ class Penanda {
   /// Untuk tempat sempit (pojok layar scan).
   String get labelPendek => switch (jenis) {
     JenisPenanda.online => 'Online',
-    JenisPenanda.menyinkron => 'Sinkron',
+    JenisPenanda.menyinkron => 'Memuat',
     JenisPenanda.offline || JenisPenanda.tanpaInternet => 'Offline',
     JenisPenanda.gagal => 'Gagal',
   };
@@ -136,14 +137,20 @@ void _bukaSinkron(BuildContext context) => Navigator.of(
   context,
 ).push(MaterialPageRoute<void>(builder: (_) => const SinkronPage()));
 
-/// Label kecil "Online" / "Offline" / "Menyinkron" di beranda.
+/// Label kecil "Offline" di beranda. Selain itu tidak tampil: kabar soal data
+/// sudah ada di kartu Kirim data, dan "Online" di sebelah "belum dikirim"
+/// malah membingungkan.
 class ChipSinkron extends ConsumerWidget {
   const ChipSinkron({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final p = ref.watch(penandaSinkronProvider);
-    if (p == null) return const SizedBox.shrink();
+    if (p == null ||
+        (p.jenis != JenisPenanda.offline &&
+            p.jenis != JenisPenanda.tanpaInternet)) {
+      return const SizedBox.shrink();
+    }
     return Semantics(
       button: true,
       label: '${p.label}. ${p.keterangan}',
@@ -158,10 +165,7 @@ class ChipSinkron extends ConsumerWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (p.jenis == JenisPenanda.menyinkron)
-                  _Putar(warna: p.warna)
-                else
-                  Icon(p.ikon, size: 16, color: p.warna),
+                Icon(p.ikon, size: 16, color: p.warna),
                 const SizedBox(width: 5),
                 Text(
                   p.labelPendek,

@@ -69,7 +69,7 @@ Future<void> tampilkanInfoModeCoba(BuildContext context) => showDialog<void>(
       'data jamaah di server.\n\n'
       'Semua fitur tetap bisa dicoba di HP ini: tambah jamaah, daftarkan '
       'wajah, buka sesi, scan wajah, absen manual, laporan, dan ekspor '
-      'Excel. Data hanya tersimpan di HP ini dan tidak disinkronkan.\n\n'
+      'Excel. Data hanya tersimpan di HP ini dan tidak dikirim.\n\n'
       'Untuk dipakai sungguhan, minta pengelola menjadikan akun ini '
       'pengurus.',
     ),

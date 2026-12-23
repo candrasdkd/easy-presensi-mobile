@@ -71,7 +71,7 @@ class MesinSinkron {
     _jamaahTertunda.clear();
     final diterima = <String, int>{};
     for (final t in _tabel) {
-      kabar?.call('Mengunduh $t…');
+      kabar?.call('Mengambil data $t…');
       diterima[t] = await _unduh(t);
     }
     await _pulihkanJamaahTertunda();
@@ -93,7 +93,7 @@ class MesinSinkron {
     terkirim['sesi'] = await _kirimSesi(idHp);
     kabar?.call('Mengirim absensi…');
     terkirim['absensi'] = await _kirimAbsensi();
-    await _simpanWaktuSinkron();
+    await _simpanWaktuSinkron(kirim: true);
     return HasilSinkron(
       diterima: diterima,
       terkirim: terkirim,
@@ -101,10 +101,12 @@ class MesinSinkron {
     );
   }
 
-  Future<void> _simpanWaktuSinkron() => db.simpanPengaturan(
-    KunciPengaturan.lastSyncAt,
-    DateTime.now().toUtc().toIso8601String(),
-  );
+  Future<void> _simpanWaktuSinkron({bool kirim = false}) async {
+    final kini = DateTime.now().toUtc().toIso8601String();
+    // lastSyncAt terakhir: beranda dihitung ulang saat nilai itu berubah.
+    if (kirim) await db.simpanPengaturan(KunciPengaturan.lastKirimAt, kini);
+    await db.simpanPengaturan(KunciPengaturan.lastSyncAt, kini);
+  }
 
   // ---------------------------------------------------------------- unduh
 

@@ -1,11 +1,11 @@
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
 import '../db/app_database.dart';
+import 'pbkdf2.dart';
 
 const panjangPin = 6;
 
@@ -37,35 +37,6 @@ class PinSalah extends HasilPin {
 class PinTerkunci extends HasilPin {
   const PinTerkunci(this.sampai);
   final DateTime sampai;
-}
-
-/// PBKDF2-HMAC-SHA256 (RFC 8018).
-Uint8List pbkdf2Sha256(
-  List<int> sandi,
-  List<int> salt,
-  int iterasi, [
-  int panjang = 32,
-]) {
-  final hmac = Hmac(sha256, sandi);
-  final hasil = BytesBuilder();
-  for (var blok = 1; hasil.length < panjang; blok++) {
-    var u = hmac.convert([
-      ...salt,
-      (blok >> 24) & 0xff,
-      (blok >> 16) & 0xff,
-      (blok >> 8) & 0xff,
-      blok & 0xff,
-    ]).bytes;
-    final t = Uint8List.fromList(u);
-    for (var i = 1; i < iterasi; i++) {
-      u = hmac.convert(u).bytes;
-      for (var j = 0; j < t.length; j++) {
-        t[j] ^= u[j];
-      }
-    }
-    hasil.add(t);
-  }
-  return Uint8List.sublistView(hasil.takeBytes(), 0, panjang);
 }
 
 /// Hash PIN tersimpan: `pbkdf2-sha256$<iterasi>$<hex>`.
@@ -128,30 +99,50 @@ class PinService {
   }
 
   /// Batas waktu kunci kalau sedang dikunci karena terlalu banyak salah.
-  Future<DateTime?> terkunciSampai({DateTime? sekarang}) async {
-    final ms = int.tryParse(
-      await _db.bacaPengaturan(KunciPengaturan.pinKunciSampai) ?? '',
-    );
+  Future<DateTime?> terkunciSampai({DateTime? sekarang}) async => _batasKunci(
+    await _db.bacaPengaturan(KunciPengaturan.pinKunciSampai),
+    sekarang ?? DateTime.now(),
+  );
+
+  static DateTime? _batasKunci(String? tersimpan, DateTime kini) {
+    final ms = int.tryParse(tersimpan ?? '');
     if (ms == null) return null;
     final sampai = DateTime.fromMillisecondsSinceEpoch(ms);
-    return sampai.isAfter(sekarang ?? DateTime.now()) ? sampai : null;
+    return sampai.isAfter(kini) ? sampai : null;
+  }
+
+  Future<Map<String, String>> _baca() async {
+    final q = _db.select(_db.pengaturan)
+      ..where(
+        (t) => t.kunci.isIn([
+          KunciPengaturan.pinSalt,
+          KunciPengaturan.pinHash,
+          KunciPengaturan.pinSalah,
+          KunciPengaturan.pinKunciSampai,
+        ]),
+      );
+    return {for (final r in await q.get()) r.kunci: r.nilai};
   }
 
   Future<HasilPin> periksa(String pin, {DateTime? sekarang}) async {
     final kini = sekarang ?? DateTime.now();
-    final kunci = await terkunciSampai(sekarang: kini);
+    // Sekali baca: tiap bacaan bisa menunggu sinkron yang sedang menulis.
+    final data = await _baca();
+    final kunci = _batasKunci(data[KunciPengaturan.pinKunciSampai], kini);
     if (kunci != null) return PinTerkunci(kunci);
 
-    if (await _cocok(pin)) {
-      await _lupakanSalah();
+    if (await _cocok(
+      pin,
+      data[KunciPengaturan.pinSalt],
+      data[KunciPengaturan.pinHash],
+    )) {
+      if (data.containsKey(KunciPengaturan.pinSalah) ||
+          data.containsKey(KunciPengaturan.pinKunciSampai)) {
+        await _lupakanSalah();
+      }
       return const PinBenar();
     }
-    final salah =
-        (int.tryParse(
-              await _db.bacaPengaturan(KunciPengaturan.pinSalah) ?? '',
-            ) ??
-            0) +
-        1;
+    final salah = (int.tryParse(data[KunciPengaturan.pinSalah] ?? '') ?? 0) + 1;
     if (salah >= batasSalahPin) {
       final sampai = kini.add(lamaKunciPin);
       await _db.simpanPengaturan(KunciPengaturan.pinSalah, '0');
@@ -165,10 +156,8 @@ class PinService {
     return PinSalah(batasSalahPin - salah);
   }
 
-  Future<bool> _cocok(String pin) async {
+  Future<bool> _cocok(String pin, String? salt, String? hash) async {
     if (!formatPinValid(pin)) return false;
-    final salt = await _db.bacaPengaturan(KunciPengaturan.pinSalt);
-    final hash = await _db.bacaPengaturan(KunciPengaturan.pinHash);
     if (salt == null || hash == null) return false;
 
     final bagian = hash.split(r'$');
