@@ -145,9 +145,16 @@ void main() {
       final s = await hp1.bukaSesi(waktu: DateTime(2026, 12, 20, 19));
       await hp1.absen(s, a, cara: 'wajah', skor: 0.91);
 
+      expect(
+        (await hp1.hitungBelumTerkirim()).wajah,
+        1,
+        reason: 'wajah dihitung per orang, bukan per sampel',
+      );
+      expect(await hp1.bacaPengaturan(KunciPengaturan.lastKirimAt), isNull);
       final h1 = await sinkron(hp1);
       expect(h1.terkirim, {'jamaah': 3, 'wajah': 3, 'sesi': 1, 'absensi': 1});
       expect(await hp1.jumlahBelumUpload(), 0);
+      expect(await hp1.bacaPengaturan(KunciPengaturan.lastKirimAt), isNotNull);
 
       final h2 = await sinkron(hp2);
       expect(h2.totalDiterima, 8);

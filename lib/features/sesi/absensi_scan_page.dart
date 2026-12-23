@@ -9,6 +9,7 @@ import '../../app/providers.dart';
 import '../../core/db/app_database.dart';
 import '../../core/db/jamaah_db.dart';
 import '../../core/db/sesi_db.dart';
+import '../../core/face/cahaya.dart';
 import '../../core/face/face_detector.dart';
 import '../../core/face/face_embedder.dart';
 import '../../core/face/face_matcher.dart';
@@ -18,17 +19,29 @@ import '../../core/face/widgets/kamera_wajah_view.dart';
 import '../../core/format.dart';
 import '../../core/layar.dart';
 import '../../core/sinkron/layanan_sinkron.dart';
+import '../../core/suara.dart';
 import '../auth/minta_pin.dart';
 import '../sinkron/penanda_sinkron.dart';
 import 'sesi_page.dart';
 
-enum _JenisHasil { hadir, sudah, ragu, tidakDikenal }
+enum _JenisHasil {
+  hadir(SuaraAbsen.berhasil),
+  sudah(SuaraAbsen.sudah),
+  ragu(SuaraAbsen.gagal),
+  tidakDikenal(SuaraAbsen.gagal);
+
+  const _JenisHasil(this.suara);
+  final SuaraAbsen suara;
+}
 
 class _Hasil {
-  const _Hasil(this.jenis, this.judul, this.sub);
+  const _Hasil(this.jenis, this.judul, this.sub, {this.rincian});
   final _JenisHasil jenis;
   final String judul;
   final String sub;
+
+  /// Angka kecil untuk pengurus, mis. "Kemiripan 0.71 · perlu 0.75".
+  final String? rincian;
 }
 
 /// Mode scan absensi: kamera menyala terus, setiap jamaah yang lewat
@@ -57,7 +70,11 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
   late final FaceScanController _kamera;
   final _kedip = DetektorKedip();
   bool _wajibKedip = false;
+  bool _bersuara = true;
   int _stabil = 0;
+
+  /// Masalah cahaya di frame yang terakhir diambil.
+  MasalahCahaya? _cahaya;
 
   List<SampelWajah> _sampel = const [];
   Map<String, String> _nama = const {};
@@ -94,6 +111,8 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     final idle = await db.batasIdleDetik();
     _batasIdle = idle <= 0 ? null : Duration(seconds: idle);
     final wajibKedip = await db.wajibKedip();
+    _bersuara = await db.suaraAbsen();
+    if (_bersuara) unawaited(siapkanSuara());
     if (!mounted) return;
     setState(() {
       _matcher = FaceMatcher(ambang: ambang, selisihMinimal: selisih);
@@ -175,6 +194,10 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     super.dispose();
   }
 
+  void _bunyikan(SuaraAbsen suara) {
+    if (_bersuara) unawaited(putarSuara(suara));
+  }
+
   void _ubah(String arahan, StatusBingkai status) {
     if (!mounted || (arahan == _arahan && status == _status)) return;
     setState(() {
@@ -241,6 +264,7 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     }
     // Sedang mengumpulkan frame berikutnya dari orang yang sama.
     if (_gabung.sedangMengumpulkan) {
+      _cahaya = info.cahaya?.masalah;
       _ubah('Tahan…', StatusBingkai.pas);
       return true;
     }
@@ -249,6 +273,7 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     // Tanpa kedip, tahan sedikit lebih lama supaya bukan wajah yang lewat.
     if (_stabil < (_wajibKedip ? 2 : 3)) return false;
     _stabil = 0;
+    _cahaya = info.cahaya?.masalah;
     return true;
   }
 
@@ -263,6 +288,7 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
       _gabung.reset();
       if (mounted) {
         HapticFeedback.heavyImpact();
+        _bunyikan(SuaraAbsen.gagal);
         setState(() {
           _hasil = const _Hasil(
             _JenisHasil.tidakDikenal,
@@ -285,6 +311,9 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     // Belum yakin dari frame ini: ambil frame berikutnya.
     if (gabungan == null) return;
     final (cocok, sidikTerpakai) = gabungan;
+    // Cahaya hanya disebut kalau scan gagal; yang dikenali tetap tercatat.
+    final cahaya = _cahaya;
+    final rincian = rincianSkor(cocok, _matcher);
     _Hasil hasil;
     switch (cocok.status) {
       case StatusCocok.hadir:
@@ -312,16 +341,28 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
           ),
         };
       case StatusCocok.ragu:
-        hasil = const _Hasil(
+        hasil = _Hasil(
           _JenisHasil.ragu,
           'Kurang yakin',
-          'Mundur sedikit, lalu coba lagi',
+          cahaya == null
+              ? 'Mundur sedikit, lalu coba lagi'
+              : pesanCahaya(cahaya),
+          rincian: rincian,
         );
-      case StatusCocok.tidakDikenali:
+      case StatusCocok.tidakDikenali when _sampel.isEmpty:
         hasil = const _Hasil(
           _JenisHasil.tidakDikenal,
+          'Belum ada data wajah',
+          'Ambil data dari beranda, atau daftarkan wajah dulu',
+        );
+      case StatusCocok.tidakDikenali:
+        hasil = _Hasil(
+          _JenisHasil.tidakDikenal,
           'Wajah tidak dikenali',
-          'Minta absen manual ke pengurus',
+          cahaya == null
+              ? 'Minta absen manual ke pengurus'
+              : pesanCahaya(cahaya),
+          rincian: rincian,
         );
     }
     if (!mounted) return;
@@ -329,9 +370,7 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
     hasil.jenis == _JenisHasil.hadir
         ? HapticFeedback.mediumImpact()
         : HapticFeedback.heavyImpact();
-    if (hasil.jenis == _JenisHasil.hadir) {
-      SystemSound.play(SystemSoundType.click);
-    }
+    _bunyikan(hasil.jenis.suara);
     final ok =
         hasil.jenis == _JenisHasil.hadir || hasil.jenis == _JenisHasil.sudah;
     setState(() {
@@ -367,15 +406,21 @@ class _AbsensiScanPageState extends ConsumerState<AbsensiScanPage> {
 
   Future<void> _cobaKeluar() async {
     if (_keluar) return;
+    _kamera.tahan = true;
     final ok = await mintaPin(
       context,
       ref,
       judul: 'Keluar dari mode scan?',
       keterangan: 'Hanya pengurus yang boleh keluar.',
     );
-    if (!ok || !mounted) return;
+    if (!mounted) return;
+    if (!ok) {
+      _aktifTerakhir = DateTime.now();
+      _kamera.tahan = false;
+      return;
+    }
     _keluar = true;
-    Navigator.of(context).pop();
+    Navigator.of(context).pop(true); // true = lewat PIN
   }
 
   @override
@@ -465,6 +510,16 @@ class _KartuHasil extends StatelessWidget {
                   ),
                   const SizedBox(height: 4),
                   Text(hasil.sub, style: teks.titleMedium),
+                  if (hasil.rincian != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      hasil.rincian!,
+                      style: teks.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),

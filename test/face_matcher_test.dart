@@ -105,4 +105,29 @@ void main() {
       expect(d.tahap, TahapKedip.tungguTerbuka);
     });
   });
+
+  group('rincianSkor', () {
+    const m = FaceMatcher();
+    HasilCocok hasil(StatusCocok s, List<double> skor) => HasilCocok(
+      status: s,
+      peringkat: [for (final (i, x) in skor.indexed) SkorJamaah('$i', x)],
+    );
+
+    test('nyaris lolos tidak dibulatkan menjadi lolos', () {
+      expect(
+        rincianSkor(hasil(StatusCocok.tidakDikenali, [0.748, 0.2]), m),
+        'Kemiripan 0.74 · perlu 0.75',
+      );
+    });
+    test('ragu menyebut orang kedua tanpa nama', () {
+      expect(
+        rincianSkor(hasil(StatusCocok.ragu, [0.81, 0.76]), m),
+        'Kemiripan 0.81 · orang kedua 0.76',
+      );
+    });
+    test('hadir atau tanpa data: tidak ada rincian', () {
+      expect(rincianSkor(hasil(StatusCocok.hadir, [0.9]), m), isNull);
+      expect(rincianSkor(hasil(StatusCocok.tidakDikenali, []), m), isNull);
+    });
+  });
 }

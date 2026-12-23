@@ -7,11 +7,13 @@ import '../../core/db/app_database.dart';
 import '../../core/db/jamaah_db.dart';
 import '../../core/layar.dart';
 import '../../core/security/pin.dart';
+import '../../core/suara.dart';
 import '../../core/supabase_client.dart';
 import '../../core/versi/versi.dart';
 import '../easysabil/easysabil_ui.dart';
 import '../sinkron/sinkron_page.dart';
 import '../uji_scan/uji_scan_page.dart';
+import '../versi/versi_ui.dart';
 
 /// Nilai pengaturan scan yang bisa diubah dari halaman ini.
 class _NilaiScan {
@@ -23,8 +25,7 @@ class _NilaiScan {
 final _nilaiScanProvider = StreamProvider<_NilaiScan>((ref) {
   final db = ref.watch(databaseProvider);
   return db
-      .customSelect('SELECT 1', readsFrom: {db.pengaturan})
-      .watch()
+      .pantauTabel({db.pengaturan})
       .asyncMap(
         (_) async =>
             _NilaiScan(await db.ambangSkor(), await db.batasIdleDetik()),
@@ -48,6 +49,7 @@ class PengaturanPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final db = ref.watch(databaseProvider);
     final kedip = ref.watch(wajibKedipProvider).value ?? false;
+    final suara = ref.watch(suaraAbsenProvider).value ?? true;
     final scan = ref.watch(_nilaiScanProvider).value;
     final ringkas = ref.watch(ringkasanBerandaProvider).value;
     final jamaah = ref.watch(_jamaahProvider).value;
@@ -73,6 +75,20 @@ class PengaturanPage extends ConsumerWidget {
                     ),
                     value: kedip,
                     onChanged: db.aturWajibKedip,
+                  ),
+                  const Divider(height: 1, indent: 56),
+                  SwitchListTile(
+                    secondary: const Icon(Icons.volume_up_outlined),
+                    title: const Text('Suara saat absen'),
+                    subtitle: const Text(
+                      'Nada berbeda untuk berhasil dan gagal. Atur besarnya '
+                      'dengan tombol volume HP.',
+                    ),
+                    value: suara,
+                    onChanged: (v) {
+                      db.aturSuaraAbsen(v);
+                      if (v) putarSuara(SuaraAbsen.berhasil);
+                    },
                   ),
                   const Divider(height: 1, indent: 56),
                   if (scan != null) _AturAmbang(ambang: scan.ambang),
@@ -119,13 +135,15 @@ class PengaturanPage extends ConsumerWidget {
                   ),
                   const Divider(height: 1, indent: 56),
                   ListTile(
-                    leading: const Icon(Icons.sync),
-                    title: const Text('Sinkron & upload'),
+                    leading: const Icon(Icons.cloud_upload_outlined),
+                    title: const Text('Kirim data'),
                     subtitle: Text(
                       ringkas == null
                           ? '…'
-                          : '${ringkas.belumUpload} belum terupload · '
-                                'terakhir ${_waktu(ringkas.sinkronTerakhir)}',
+                          : ringkas.belum.total == 0
+                          ? 'Semua sudah terkirim'
+                          : '${ringkas.belum.total} belum dikirim · '
+                                '${ringkas.belum.teks}',
                     ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.of(context).push(
@@ -215,7 +233,7 @@ class PengaturanPage extends ConsumerWidget {
                     subtitle: const Text(
                       'Data absensi di HP tetap aman dan tidak terhapus',
                     ),
-                    onTap: () => _keluar(context, ringkas?.belumUpload ?? 0),
+                    onTap: () => _keluar(context, ringkas?.belum.total ?? 0),
                   ),
                 ],
               ),
@@ -240,6 +258,10 @@ class PengaturanPage extends ConsumerWidget {
                   ),
                 ],
               ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: KartuVersi(),
+              ),
               SizedBox(height: 24 + MediaQuery.paddingOf(context).bottom),
             ],
           ),
@@ -248,16 +270,16 @@ class PengaturanPage extends ConsumerWidget {
     );
   }
 
-  Future<void> _keluar(BuildContext context, int belumUpload) async {
+  Future<void> _keluar(BuildContext context, int belum) async {
     final ya = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
         icon: const Icon(Icons.logout),
         title: const Text('Keluar dari akun?'),
         content: Text(
-          belumUpload > 0
-              ? 'Masih ada $belumUpload data yang belum terupload. Data itu '
-                    'tetap tersimpan di HP dan bisa diupload setelah login lagi.'
+          belum > 0
+              ? 'Masih ada $belum data yang belum dikirim. Data itu tetap '
+                    'tersimpan di HP dan bisa dikirim setelah login lagi.'
               : 'Untuk memakai aplikasi lagi, perlu login dengan email admin.',
         ),
         actions: [
@@ -299,13 +321,6 @@ final _jamaahProvider = StreamProvider<(int, int)>(
       .map((l) => (l.length, l.where((j) => j.jumlahWajah > 0).length)),
 );
 
-String _waktu(DateTime? t) {
-  if (t == null) return 'belum pernah';
-  final l = t.toLocal();
-  String dua(int n) => n.toString().padLeft(2, '0');
-  return '${dua(l.day)}/${dua(l.month)} ${dua(l.hour)}:${dua(l.minute)}';
-}
-
 class _AturAmbang extends ConsumerStatefulWidget {
   const _AturAmbang({required this.ambang});
   final double ambang;
@@ -315,7 +330,14 @@ class _AturAmbang extends ConsumerStatefulWidget {
 }
 
 class _AturAmbangState extends ConsumerState<_AturAmbang> {
+  /// Posisi geseran yang belum terbaca lagi dari database.
   double? _geser;
+
+  @override
+  void didUpdateWidget(_AturAmbang lama) {
+    super.didUpdateWidget(lama);
+    if (widget.ambang != lama.ambang) _geser = null;
+  }
 
   String _label(double v) => v < 0.70
       ? 'Longgar'
@@ -357,15 +379,12 @@ class _AturAmbangState extends ConsumerState<_AturAmbang> {
                   divisions: 30,
                   label: v.toStringAsFixed(2),
                   onChanged: (x) => setState(() => _geser = x),
-                  onChangeEnd: (x) async {
-                    await ref
-                        .read(databaseProvider)
-                        .simpanPengaturan(
-                          KunciPengaturan.ambangSkor,
-                          x.toStringAsFixed(2),
-                        );
-                    if (mounted) setState(() => _geser = null);
-                  },
+                  onChangeEnd: (x) => ref
+                      .read(databaseProvider)
+                      .simpanPengaturan(
+                        KunciPengaturan.ambangSkor,
+                        x.toStringAsFixed(2),
+                      ),
                 ),
                 Text(
                   'Makin ketat, makin kecil kemungkinan salah orang, tapi '

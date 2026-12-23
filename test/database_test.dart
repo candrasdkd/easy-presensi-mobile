@@ -1,3 +1,7 @@
+import 'dart:math';
+
+import 'package:absensi_pengajian/core/security/pbkdf2.dart';
+import 'package:crypto/crypto.dart';
 import 'package:absensi_pengajian/core/db/app_database.dart';
 import 'package:absensi_pengajian/core/security/pin.dart';
 import 'package:drift/drift.dart' show Value;
@@ -92,6 +96,10 @@ void main() {
     await db.catatAbsensi(absen('s1', 'hp-a', DateTime(2026, 12, 21, 19, 42)));
     // 1 jamaah + 2 sesi + 1 absensi
     expect(await db.jumlahBelumUpload(), 4);
+    expect(
+      (await db.hitungBelumTerkirim()).teks,
+      '1 absen · 1 data jamaah · 2 sesi',
+    );
   });
 
   test('formatTanggal memakai YYYY-MM-DD', () {
@@ -125,6 +133,39 @@ void main() {
         '348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1'
         'c635518c7dac47e9',
       );
+    });
+
+    test('PBKDF2 sama dengan hitungan HMAC dari package:crypto', () {
+      final acak = Random(7);
+      List<int> bytes(int n) => List.generate(n, (_) => acak.nextInt(256));
+      for (final n in [1, 6, 63, 64, 65, 100]) {
+        final sandi = bytes(n), salt = bytes(24);
+        final hmac = Hmac(sha256, sandi);
+        var u = hmac.convert([...salt, 0, 0, 0, 1]).bytes;
+        final t = [...u];
+        for (var i = 1; i < 25; i++) {
+          u = hmac.convert(u).bytes;
+          for (var j = 0; j < 32; j++) {
+            t[j] ^= u[j];
+          }
+        }
+        expect(pbkdf2Sha256(sandi, salt, 25), t, reason: 'sandi $n byte');
+      }
+    });
+
+    test('PIN benar tanpa salah sebelumnya tidak menulis database', () async {
+      final pin = PinService(db);
+      await pin.atur('123456');
+      await pumpEventQueue();
+      var tulis = 0;
+      final l = db.tableUpdates().listen((_) => tulis++);
+      expect(await pin.periksa('123456'), isA<PinBenar>());
+      await pumpEventQueue();
+      expect(tulis, 0);
+      await pin.periksa('000000');
+      expect(await pin.periksa('123456'), isA<PinBenar>());
+      expect(await db.bacaPengaturan(KunciPengaturan.pinSalah), isNull);
+      await l.cancel();
     });
 
     test('disimpan sebagai hash PBKDF2 dan bisa dicocokkan', () async {

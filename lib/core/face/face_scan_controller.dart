@@ -5,6 +5,7 @@ import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 
+import 'cahaya.dart';
 import 'face_detector.dart';
 import 'face_embedder.dart';
 import 'image_proses.dart';
@@ -12,10 +13,18 @@ import 'pembatas_deteksi.dart';
 
 /// Hasil deteksi satu frame, diberikan ke alur (daftar/cocokkan/absen).
 class InfoWajah {
-  const InfoWajah({this.wajah, this.masalah, required this.gambarTegak});
+  const InfoWajah({
+    this.wajah,
+    this.masalah,
+    this.cahaya,
+    required this.gambarTegak,
+  });
 
   final Face? wajah;
   final MasalahWajah? masalah;
+
+  /// Cahaya di wajah; hanya diukur kalau posisinya sudah [layak].
+  final NilaiCahaya? cahaya;
   final Size gambarTegak;
 
   bool get layak => wajah != null && masalah == null;
@@ -74,6 +83,7 @@ class FaceScanController extends ChangeNotifier {
 
   bool _sibuk = false;
   bool _jeda = false;
+  bool _tahan = false;
   bool _dibuang = false;
 
   /// Naik setiap kamera dimatikan, supaya [mulai] yang masih berjalan tahu
@@ -195,8 +205,13 @@ class FaceScanController extends ChangeNotifier {
   /// Hentikan pemrosesan frame (kamera tetap tampil).
   void jeda() => _jeda = true;
 
+  /// Selama true frame dilewati, apa pun yang dipanggil di [lanjut]. Untuk
+  /// saat ada dialog di atas kamera: wajah pengurus tidak ikut discan, dan
+  /// deteksi tidak berebut tenaga HP dengan dialognya.
+  set tahan(bool v) => _tahan = v;
+
   Future<void> _olahFrame(CameraImage frame) async {
-    if (_sibuk || _jeda || _dibuang || !_pembatas.boleh) return;
+    if (_sibuk || _jeda || _tahan || _dibuang || !_pembatas.boleh) return;
     _sibuk = true;
     try {
       final nv21 = frame.planes.length == 1
@@ -214,18 +229,30 @@ class FaceScanController extends ChangeNotifier {
 
       final wajah = await _detektor.deteksi(input);
       _pembatas.catat(adaWajah: wajah.isNotEmpty);
-      if (_dibuang || _jeda) return;
+      if (_dibuang || _jeda || _tahan) return;
 
       final gambarTegak = _rotasi % 180 == 0
           ? Size(frame.width.toDouble(), frame.height.toDouble())
           : Size(frame.height.toDouble(), frame.width.toDouble());
+      final masalah = cekKualitas(
+        wajah,
+        gambarTegak,
+        sudutMaksimalY: sudutMaksimalY,
+      );
       final info = InfoWajah(
         wajah: wajah.length == 1 ? wajah.first : null,
-        masalah: cekKualitas(
-          wajah,
-          gambarTegak,
-          sudutMaksimalY: sudutMaksimalY,
-        ),
+        masalah: masalah,
+        cahaya: masalah != null
+            ? null
+            : ukurCahaya(
+                lebar: gambarTegak.width.toInt(),
+                tinggi: gambarTegak.height.toInt(),
+                terang: terangNv21(nv21, frame.width, frame.height, _rotasi),
+                kiri: wajah.first.boundingBox.left,
+                atas: wajah.first.boundingBox.top,
+                lebarKotak: wajah.first.boundingBox.width,
+                tinggiKotak: wajah.first.boundingBox.height,
+              ),
         gambarTegak: gambarTegak,
       );
       if (!saatFrame(info) || !info.layak) return;

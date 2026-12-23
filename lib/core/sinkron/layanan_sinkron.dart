@@ -8,8 +8,10 @@ class StatusSinkron {
   const StatusSinkron({
     this.online = true,
     this.berjalan = false,
+    this.kirim = false,
     this.kabar,
     this.galat,
+    this.galatKirim,
     this.hasil,
     this.selesai,
     this.catatan = const [],
@@ -20,30 +22,41 @@ class StatusSinkron {
   final bool online;
   final bool berjalan;
 
+  /// Yang sedang atau terakhir berjalan itu dari tombol (mengirim data HP
+  /// ini), bukan unduhan otomatis.
+  final bool kirim;
+
   /// Langkah yang sedang dikerjakan, selama [berjalan].
   final String? kabar;
 
   /// Galat sinkron terakhir; null kalau yang terakhir berhasil.
   final Object? galat;
 
+  /// Galat pengiriman terakhir. Bertahan walau unduhan otomatis sesudahnya
+  /// berhasil, sampai data dikirim lagi, supaya sebabnya sempat dibaca.
+  final Object? galatKirim;
+
   /// Hasil sinkron terakhir yang berhasil, dan kapan.
   final HasilSinkron? hasil;
   final DateTime? selesai;
 
-  /// Catatan dari semua sinkron sejak terakhir dibaca di halaman Sinkron,
+  /// Catatan dari semua sinkron sejak terakhir dibaca di halaman Kirim data,
   /// supaya catatan dari sinkron otomatis tidak hilang.
   final List<String> catatan;
 
   StatusSinkron _ubah({
     bool? online,
     bool? berjalan,
+    bool? kirim,
     String? kabar,
     List<String>? catatan,
   }) => StatusSinkron(
     online: online ?? this.online,
     berjalan: berjalan ?? this.berjalan,
+    kirim: kirim ?? this.kirim,
     kabar: kabar ?? this.kabar,
     galat: galat,
+    galatKirim: galatKirim,
     hasil: hasil,
     selesai: selesai,
     catatan: catatan ?? this.catatan,
@@ -87,7 +100,8 @@ class LayananSinkron {
   /// tidak wajib update). Sinkron dari tombol tidak memeriksa ini.
   final Future<bool> Function() boleh;
 
-  /// Ada jaringan atau tidak; event pertama = keadaan saat ini.
+  /// Ada jaringan atau tidak; event pertama = keadaan saat ini. Didengarkan
+  /// ulang setiap [mulai], jadi harus bisa lebih dari sekali.
   final Stream<bool> jaringan;
 
   final Duration berkala;
@@ -125,10 +139,12 @@ class LayananSinkron {
     _jalan = false;
     _tahuJaringan = false;
     _batalkanJadwal();
-    for (final l in _langganan) {
+    // Dikosongkan dulu: [mulai] bisa dipanggil lagi selagi menunggu.
+    final lama = [..._langganan];
+    _langganan.clear();
+    for (final l in lama) {
       await l.cancel();
     }
-    _langganan.clear();
   }
 
   Future<void> tutup() async {
@@ -159,6 +175,8 @@ class LayananSinkron {
     final ada = _berjalan;
     if (ada == null) return _mulaiJalan(kirim: true);
     if (_berjalanKirim) return ada;
+    // Tombol langsung terlihat bekerja, walau masih menunggu unduhan.
+    _kabari(_status._ubah(kirim: true));
     return _antre ??= ada.then<void>((_) {}, onError: (Object _) {}).then((_) {
       _antre = null;
       return sinkron();
@@ -172,13 +190,15 @@ class LayananSinkron {
     ).whenComplete(() => _berjalan = null);
   }
 
-  /// Catatan sudah dibaca di halaman Sinkron.
+  /// Catatan sudah dibaca di halaman Kirim data.
   void bersihkanCatatan() => _kabari(_status._ubah(catatan: const []));
 
   Future<HasilSinkron> _jalankan({required bool kirim}) async {
     _batalkanJadwal();
     _coba = _jam();
-    _kabari(_status._ubah(berjalan: true, kabar: 'Menghubungi server…'));
+    _kabari(
+      _status._ubah(berjalan: true, kirim: kirim, kabar: 'Menghubungi server…'),
+    );
     try {
       final h = await jalankan(
         kirim: kirim,
@@ -188,6 +208,8 @@ class LayananSinkron {
       _kabari(
         StatusSinkron(
           online: _status.online,
+          kirim: kirim,
+          galatKirim: kirim ? null : _status.galatKirim,
           hasil: h,
           selesai: _jam(),
           catatan: [..._status.catatan, ...h.catatan],
@@ -199,7 +221,9 @@ class LayananSinkron {
       _kabari(
         StatusSinkron(
           online: _status.online,
+          kirim: kirim,
           galat: e,
+          galatKirim: kirim ? e : _status.galatKirim,
           hasil: _status.hasil,
           selesai: _status.selesai,
           catatan: _status.catatan,

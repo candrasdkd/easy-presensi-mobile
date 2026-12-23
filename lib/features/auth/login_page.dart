@@ -35,7 +35,7 @@ class _LoginPageState extends State<LoginPage> {
         email: _email.text.trim(),
         password: _password.text,
       );
-      // Navigasi diurus _GerbangAplikasi lewat sessionProvider.
+      // Navigasi diurus GerbangAplikasi lewat sessionProvider.
     } on AuthException catch (e) {
       setState(
         () => _galat = e.statusCode == '400'

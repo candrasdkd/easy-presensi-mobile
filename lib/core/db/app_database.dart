@@ -16,11 +16,17 @@ abstract final class KunciPengaturan {
   static const pinSalah = 'pin_salah';
   static const pinKunciSampai = 'pin_kunci_sampai';
   static const lastSyncAt = 'last_sync_at';
+
+  /// Terakhir kali data HP ini berhasil dikirim (lastSyncAt = diambil).
+  static const lastKirimAt = 'last_kirim_at';
   static const ambangSkor = 'ambang_skor';
   static const selisihSkor = 'selisih_skor';
 
   /// '1' = jamaah harus berkedip saat scan (anti foto). Default mati.
   static const wajibKedip = 'wajib_kedip';
+
+  /// '0' = scan tanpa nada. Default bersuara.
+  static const suaraAbsen = 'suara_absen';
 
   /// Detik tanpa wajah sebelum kamera scan istirahat; '0' = tidak pernah.
   static const batasIdle = 'batas_idle';
@@ -80,6 +86,19 @@ class AppDatabase extends _$AppDatabase {
     },
   );
 
+  /// Berdetak sekali di awal, lalu setiap kali salah satu [tabel] berubah.
+  ///
+  /// Nama tabel ikut ditulis di SQL: drift memakai satu stream untuk semua
+  /// query yang teksnya sama tanpa melihat `readsFrom`, jadi dua `SELECT 1`
+  /// untuk tabel berbeda hanya mengikuti tabel milik yang pertama.
+  Stream<void> pantauTabel(Set<TableInfo> tabel) {
+    final nama = [for (final t in tabel) t.actualTableName]..sort();
+    return customSelect(
+      'SELECT 1 /* ${nama.join(', ')} */',
+      readsFrom: tabel,
+    ).watch();
+  }
+
   // ---------- Pengaturan ----------
 
   Future<String?> bacaPengaturan(String kunci) async {
@@ -104,6 +123,12 @@ class AppDatabase extends _$AppDatabase {
 
   Future<void> aturWajibKedip(bool wajib) =>
       simpanPengaturan(KunciPengaturan.wajibKedip, wajib ? '1' : '0');
+
+  Future<bool> suaraAbsen() async =>
+      await bacaPengaturan(KunciPengaturan.suaraAbsen) != '0';
+
+  Future<void> aturSuaraAbsen(bool nyala) =>
+      simpanPengaturan(KunciPengaturan.suaraAbsen, nyala ? '1' : '0');
 
   Future<double> ambangSkor() async =>
       double.tryParse(await bacaPengaturan(KunciPengaturan.ambangSkor) ?? '') ??
@@ -192,20 +217,59 @@ class AppDatabase extends _$AppDatabase {
     return true;
   });
 
-  /// Jumlah baris di semua tabel yang belum terkirim ke server.
-  Future<int> jumlahBelumUpload() =>
-      _belumUpload().getSingle().then((r) => r.read<int>('n'));
+  /// Data HP ini yang belum terkirim ke server, dirinci per jenis.
+  Future<BelumTerkirim> hitungBelumTerkirim() =>
+      _belumTerkirim().getSingle().then(BelumTerkirim._dariBaris);
+
+  Future<int> jumlahBelumUpload() => hitungBelumTerkirim().then((b) => b.total);
 
   /// Seperti [jumlahBelumUpload], diperbarui setiap kali datanya berubah.
-  Stream<int> pantauBelumUpload() =>
-      _belumUpload().watchSingle().map((r) => r.read<int>('n')).distinct();
+  Stream<int> pantauBelumUpload() => _belumTerkirim()
+      .watchSingle()
+      .map((r) => BelumTerkirim._dariBaris(r).total)
+      .distinct();
 
-  Selectable<QueryRow> _belumUpload() => customSelect(
+  Selectable<QueryRow> _belumTerkirim() => customSelect(
     'SELECT '
-    '(SELECT COUNT(*) FROM jamaah WHERE status_upload = 0) + '
-    '(SELECT COUNT(*) FROM wajah WHERE status_upload = 0) + '
-    '(SELECT COUNT(*) FROM sesi WHERE status_upload = 0) + '
-    '(SELECT COUNT(*) FROM absensi WHERE status_upload = 0) AS n',
+    '(SELECT COUNT(*) FROM jamaah WHERE status_upload = 0) AS jamaah, '
+    '(SELECT COUNT(DISTINCT id_jamaah) FROM wajah '
+    'WHERE status_upload = 0) AS wajah, '
+    '(SELECT COUNT(*) FROM sesi WHERE status_upload = 0) AS sesi, '
+    '(SELECT COUNT(*) FROM absensi WHERE status_upload = 0) AS absensi',
     readsFrom: {jamaah, wajah, sesi, absensi},
   );
+}
+
+/// Jumlah data yang belum terkirim, dalam satuan yang dipahami pengurus:
+/// wajah dihitung per **orang**, bukan per sampel (satu orang 5 sampel).
+class BelumTerkirim {
+  const BelumTerkirim({
+    this.jamaah = 0,
+    this.wajah = 0,
+    this.sesi = 0,
+    this.absensi = 0,
+  });
+
+  BelumTerkirim._dariBaris(QueryRow r)
+    : this(
+        jamaah: r.read<int>('jamaah'),
+        wajah: r.read<int>('wajah'),
+        sesi: r.read<int>('sesi'),
+        absensi: r.read<int>('absensi'),
+      );
+
+  final int jamaah;
+  final int wajah;
+  final int sesi;
+  final int absensi;
+
+  int get total => jamaah + wajah + sesi + absensi;
+
+  /// Mis. "8 absen · 2 wajah · 1 sesi". Kosong kalau tidak ada.
+  String get teks => [
+    if (absensi > 0) '$absensi absen',
+    if (wajah > 0) '$wajah wajah',
+    if (jamaah > 0) '$jamaah data jamaah',
+    if (sesi > 0) '$sesi sesi',
+  ].join(' · ');
 }

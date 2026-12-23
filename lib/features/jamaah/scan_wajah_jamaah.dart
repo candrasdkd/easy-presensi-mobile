@@ -7,15 +7,24 @@ import '../../core/face/face_matcher.dart';
 import '../../core/face/face_scan_controller.dart';
 import '../wajah/daftar_wajah_page.dart';
 
+/// Di bawah ini, wajah yang ditambahkan kemungkinan bukan orang yang sama
+/// dengan sampel lamanya. Jauh di bawah ambang absen, karena beda cahaya
+/// saja sudah menurunkan skor.
+const batasOrangSama = 0.5;
+
 Future<double> ambangDariPengaturan(AppDatabase db) => db.ambangSkor();
 
 /// Membuka kamera pendaftaran untuk [nama], lalu mengecek apakah wajahnya
 /// sudah terdaftar atas nama jamaah lain. Null = batal.
+///
+/// [tambah]: wajahnya akan ditambahkan ke sampel lama [idJamaah], jadi dicek
+/// juga apakah memang orang yang sama.
 Future<List<SidikWajah>?> scanWajahJamaah(
   BuildContext context,
   AppDatabase db, {
   required String nama,
   String? idJamaah,
+  bool tambah = false,
 }) async {
   final wajibKedip = await db.wajibKedip();
   if (!context.mounted) return null;
@@ -26,11 +35,30 @@ Future<List<SidikWajah>?> scanWajahJamaah(
   );
   if (hasil == null || hasil.isEmpty || !context.mounted) return null;
 
-  final sampel = await db.semuaSampelWajah(
-    versiModel: FaceEmbedder.versiModel,
-    kecualiJamaah: idJamaah,
-  );
+  final semua = await db.semuaSampelWajah(versiModel: FaceEmbedder.versiModel);
+  final sampel = semua.where((s) => s.idJamaah != idJamaah).toList();
   final ambang = await ambangDariPengaturan(db);
+  if (tambah) {
+    final sendiri = semua.where((s) => s.idJamaah == idJamaah);
+    final skor = kemiripanTertinggi(
+      [for (final s in hasil) s.embedding],
+      [for (final s in sendiri) s.embedding],
+    );
+    if (skor != null && skor < batasOrangSama) {
+      if (!context.mounted) return null;
+      final benar = await _tanya(
+        context,
+        judul: 'Pastikan ini $nama',
+        isi:
+            'Wajah barusan kurang mirip dengan wajah $nama yang sudah '
+            'tersimpan (kemiripan ${skor.toStringAsFixed(2)}).\n\n'
+            'Kalau yang discan orang lain, dia akan tercatat hadir sebagai '
+            '$nama.',
+        lanjut: 'Ya, ini orangnya',
+      );
+      if (!benar) return null;
+    }
+  }
   SkorJamaah? mirip;
   for (final s in hasil) {
     final t = FaceMatcher(ambang: ambang).cocokkan(s.embedding, sampel).terbaik;
@@ -44,33 +72,46 @@ Future<List<SidikWajah>?> scanWajahJamaah(
 
   final lain = await db.ambilJamaah(mirip.idJamaah);
   if (!context.mounted) return null;
-  final skor = mirip.skor;
-  final tetap = await showDialog<bool>(
-    context: context,
-    builder: (c) => AlertDialog(
-      icon: const Icon(Icons.warning_amber_rounded),
-      title: const Text('Wajah mirip jamaah lain'),
-      content: Text(
+  final tetap = await _tanya(
+    context,
+    judul: 'Wajah mirip jamaah lain',
+    isi:
         'Wajah ini mirip dengan ${lain?.nama ?? 'jamaah lain'} '
-        '(kemiripan ${skor.toStringAsFixed(2)}).\n\n'
+        '(kemiripan ${mirip.skor.toStringAsFixed(2)}).\n\n'
         'Kalau ini orang yang sama, batalkan supaya tidak terdaftar dua '
         'kali. Kalau memang beda orang (mis. saudara kembar), absensi '
         'keduanya bisa tertukar.',
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c, true),
-          child: const Text('Tetap pakai'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(c, false),
-          child: const Text('Batalkan'),
-        ),
-      ],
-    ),
+    lanjut: 'Tetap pakai',
   );
-  return tetap == true ? hasil : null;
+  return tetap ? hasil : null;
 }
+
+/// Peringatan dengan pilihan aman ("Batalkan") sebagai tombol utama.
+Future<bool> _tanya(
+  BuildContext context, {
+  required String judul,
+  required String isi,
+  required String lanjut,
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        icon: const Icon(Icons.warning_amber_rounded),
+        title: Text(judul),
+        content: Text(isi),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(lanjut),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Batalkan'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
 
 /// Scan cepat dari daftar: minta konfirmasi persetujuan (kalau belum),
 /// scan, lalu langsung simpan. True = wajah tersimpan.

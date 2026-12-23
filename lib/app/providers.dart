@@ -27,9 +27,13 @@ final pinServiceProvider = Provider<PinService>(
 final sessionProvider = StreamProvider<Session?>((ref) async* {
   final auth = supabase.auth;
   yield auth.currentSession;
-  await for (final state in auth.onAuthStateChange) {
-    yield state.session;
-  }
+  // Token yang gagal diperpanjang karena offline muncul sebagai galat di
+  // stream ini, padahal sesinya masih ada di HP. Kalau diteruskan, gerbang
+  // aplikasi memuat ulang terus-menerus. Login yang benar-benar berakhir
+  // datang sebagai event `signedOut`, bukan galat.
+  yield* auth.onAuthStateChange
+      .handleError((Object _) {})
+      .map((state) => state.session);
 });
 
 final pinSudahDiaturProvider = FutureProvider<bool>(
@@ -44,8 +48,9 @@ class RingkasanBeranda {
   const RingkasanBeranda({
     required this.idHp,
     required this.hadirHariIni,
-    required this.belumUpload,
+    required this.belum,
     required this.sinkronTerakhir,
+    required this.kirimTerakhir,
     required this.totalJamaah,
     required this.jamaahBerwajah,
     required this.riwayat,
@@ -53,8 +58,11 @@ class RingkasanBeranda {
 
   final String idHp;
   final int hadirHariIni;
-  final int belumUpload;
+  final BelumTerkirim belum;
+
+  /// Terakhir kali data diambil dari server, dan data HP ini dikirim.
   final DateTime? sinkronTerakhir;
+  final DateTime? kirimTerakhir;
   final int totalJamaah;
   final int jamaahBerwajah;
 
@@ -85,6 +93,7 @@ final ringkasanBerandaProvider = FutureProvider<RingkasanBeranda>((ref) async {
   ref.watch(sinkronTerakhirProvider);
   final db = ref.watch(databaseProvider);
   final sync = await db.bacaPengaturan(KunciPengaturan.lastSyncAt);
+  final kirim = await db.bacaPengaturan(KunciPengaturan.lastKirimAt);
   final (total, berwajah) = await db.jumlahJamaahDanWajah();
   return RingkasanBeranda(
     totalJamaah: total,
@@ -92,8 +101,9 @@ final ringkasanBerandaProvider = FutureProvider<RingkasanBeranda>((ref) async {
     riwayat: await db.riwayatHadir(6),
     idHp: await db.idHp(),
     hadirHariIni: await db.jumlahHadir(formatTanggal(DateTime.now())),
-    belumUpload: await db.jumlahBelumUpload(),
+    belum: await db.hitungBelumTerkirim(),
     sinkronTerakhir: sync == null ? null : DateTime.tryParse(sync),
+    kirimTerakhir: kirim == null ? null : DateTime.tryParse(kirim),
   );
 });
 
@@ -103,6 +113,14 @@ final wajibKedipProvider = StreamProvider<bool>(
       .watch(databaseProvider)
       .pantauPengaturan(KunciPengaturan.wajibKedip)
       .map((v) => v == '1'),
+);
+
+/// Nada saat absen berhasil atau gagal. Default: bersuara.
+final suaraAbsenProvider = StreamProvider<bool>(
+  (ref) => ref
+      .watch(databaseProvider)
+      .pantauPengaturan(KunciPengaturan.suaraAbsen)
+      .map((v) => v != '0'),
 );
 
 final layananVersiProvider = Provider<LayananVersi>(
@@ -171,8 +189,13 @@ final layananSinkronProvider = Provider<LayananSinkron>((ref) {
   return layanan;
 });
 
-/// Ada jaringan (Wi-Fi / data seluler / kabel) atau tidak.
-Stream<bool> _pantauJaringan() async* {
+/// Ada jaringan (Wi-Fi / data seluler / kabel) atau tidak. Bisa didengarkan
+/// berkali-kali: sinkron otomatis berhenti saat keluar akun dan mendengarkan
+/// lagi setelah login.
+Stream<bool> _pantauJaringan() =>
+    Stream.multi((c) => c.addStream(_alurJaringan()).whenComplete(c.close));
+
+Stream<bool> _alurJaringan() async* {
   final c = Connectivity();
   bool ada(List<ConnectivityResult> r) => !r.contains(ConnectivityResult.none);
   yield ada(await c.checkConnectivity());

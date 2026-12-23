@@ -1,297 +1,513 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../app/providers.dart';
+import '../../core/db/app_database.dart';
 import '../../core/format.dart';
-import '../../core/sinkron/server_sinkron.dart';
+import '../../core/sinkron/sinkron.dart';
 import '../mode_coba/mode_coba_ui.dart';
 import '../versi/versi_ui.dart';
+import 'keadaan_kirim.dart';
 
-String pesanGalatSinkron(Object e) {
-  if (e is BentrokUnik) {
-    return 'Ada jamaah yang kode atau ID sensusnya sama dengan jamaah lain '
-        'di server. Coba sinkron lagi sebentar lagi; kalau masih gagal, '
-        'periksa kode jamaah yang baru ditambahkan.';
+/// Kirim data HP ini ke server, sekalian mengambil yang terbaru. Satu-satunya
+/// jalan dari semua tombol Kirim / Ambil. Kegagalan tampil lewat
+/// [KeadaanKirim], keberhasilan lewat pesan singkat.
+Future<void> kirimData(BuildContext context, WidgetRef ref) async {
+  if (ref.read(infoVersiProvider).value?.wajibUpdate() ?? false) {
+    await tampilkanWajibUpdate(context, ref);
+    return;
   }
-  if (e is PostgrestException) {
-    if (e.code == '42501') {
-      return 'Akun ini belum terdaftar sebagai admin di Supabase. '
-          'Tambahkan user id-nya ke tabel admin.';
+  final messenger = ScaffoldMessenger.of(context);
+  final db = ref.read(databaseProvider);
+  final layanan = ref.read(layananSinkronProvider);
+  // Akun bukan admin tidak punya akses ke server. Cek ulang dulu, siapa
+  // tahu akun ini baru saja dijadikan pengurus.
+  if (ref.read(modeCobaProvider).value ?? false) {
+    final peran = ref.read(layananPeranProvider);
+    await peran.perbarui();
+    if (await peran.modeCoba()) {
+      if (context.mounted) await tampilkanInfoModeCoba(context);
+      return;
     }
-    if (e.code == 'PGRST204' ||
-        e.code == '42703' ||
-        e.message.contains('updated_at')) {
-      return 'Struktur database di server belum lengkap. Jalankan file SQL '
-          'terbaru (…_sinkron.sql) di Supabase SQL Editor.';
-    }
-    return 'Server menolak data: ${e.message}';
   }
-  if (e is AuthException) {
-    return 'Login sudah kedaluwarsa. Keluar lalu login lagi.';
+  final belum = await db.hitungBelumTerkirim();
+  // Unduh otomatis dan tombol ini lewat satu jalur: kalau unduhan
+  // otomatis sedang berjalan, tombol menunggu itu selesai lalu mengirim.
+  try {
+    await layanan.sinkron();
+  } catch (e, st) {
+    debugPrint('Kirim data gagal: $e\n$st');
+    return;
   }
-  if (galatJaringan(e)) return 'Tidak ada internet. Coba lagi saat ada sinyal.';
-  return 'Gagal sinkron: $e';
+  HapticFeedback.mediumImpact();
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(
+          belum.total == 0
+              ? 'Data sudah yang terbaru'
+              : 'Terkirim: ${belum.teks}',
+        ),
+      ),
+    );
 }
-
-/// Galat karena internet tidak jalan (bukan karena server menolak).
-bool galatJaringan(Object e) {
-  final s = e.toString();
-  return s.contains('SocketException') ||
-      s.contains('ClientException') ||
-      s.contains('TimeoutException') ||
-      s.contains('Failed host lookup') ||
-      s.contains('Connection');
-}
-
-const _labelTabel = {
-  'jamaah': 'Jamaah',
-  'wajah': 'Sampel wajah',
-  'sesi': 'Sesi',
-  'absensi': 'Absensi',
-};
 
 class SinkronPage extends ConsumerStatefulWidget {
-  const SinkronPage({super.key});
+  const SinkronPage({super.key, this.langsungKirim = false});
+
+  /// Mulai mengirim begitu halaman terbuka (mis. setelah tutup sesi).
+  final bool langsungKirim;
 
   @override
   ConsumerState<SinkronPage> createState() => _SinkronPageState();
 }
 
 class _SinkronPageState extends ConsumerState<SinkronPage> {
-  Future<void> _sinkron() async {
-    if (ref.read(infoVersiProvider).value?.wajibUpdate() ?? false) {
-      await tampilkanWajibUpdate(context, ref);
-      return;
-    }
-    // Akun bukan admin tidak punya akses ke server. Cek ulang dulu, siapa
-    // tahu akun ini baru saja dijadikan pengurus.
-    if (ref.read(modeCobaProvider).value ?? false) {
-      await ref.read(layananPeranProvider).perbarui();
-      if (!mounted) return;
-      if (await ref.read(layananPeranProvider).modeCoba()) {
-        if (mounted) await tampilkanInfoModeCoba(context);
-        return;
-      }
-    }
-    // Unduh otomatis dan tombol ini lewat satu jalur: kalau unduhan
-    // otomatis sedang berjalan, tombol menunggu itu selesai lalu mengirim.
-    try {
-      await ref.read(layananSinkronProvider).sinkron();
-      HapticFeedback.mediumImpact();
-    } catch (e, st) {
-      // Ditampilkan dari status di bawah.
-      debugPrint('Sinkron gagal: $e\n$st');
+  @override
+  void initState() {
+    super.initState();
+    if (widget.langsungKirim) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(kirimData(context, ref));
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final ringkasan = ref.watch(ringkasanBerandaProvider).value;
-    final teks = Theme.of(context).textTheme;
-    final warna = Theme.of(context).colorScheme;
+    final r = ref.watch(ringkasanBerandaProvider).value;
+    final modeCoba = ref.watch(modeCobaProvider).value ?? false;
     final status =
         ref.watch(statusSinkronProvider).value ??
         ref.read(layananSinkronProvider).status;
-    final jalan = status.berjalan;
-    final galat = jalan ? null : status.galat;
-    final hasil = jalan || galat != null ? null : status.hasil;
-    final selesai = status.selesai;
+    final hasil = status.hasil;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Sinkron & upload')),
-      body: ListView(
-        padding: EdgeInsets.fromLTRB(
-          16,
-          8,
-          16,
-          24 + MediaQuery.paddingOf(context).bottom,
-        ),
-        children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Text(
-                          '${ringkasan?.belumUpload ?? '-'}',
-                          style: teks.headlineMedium,
+      appBar: AppBar(title: const Text('Kirim data')),
+      body: r == null
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                8,
+                16,
+                24 + MediaQuery.paddingOf(context).bottom,
+              ),
+              children: [
+                KartuKirim(
+                  keadaan: modeCoba
+                      ? const KeadaanKirim(
+                          JenisKirim.offline,
+                          'Mode coba',
+                          'Akun ini belum terdaftar sebagai pengurus, jadi '
+                              'data hanya tersimpan di HP ini.',
+                          tombol: 'Cek lagi',
+                        )
+                      : KeadaanKirim.dari(
+                          status,
+                          belum: r.belum,
+                          terakhir: r.sinkronTerakhir,
                         ),
-                        const Text('Belum terupload'),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Text(
-                          ringkasan?.sinkronTerakhir == null
-                              ? 'Belum'
-                              : formatJam(ringkasan!.sinkronTerakhir!),
-                          style: teks.headlineMedium,
-                        ),
-                        Text(
-                          ringkasan?.sinkronTerakhir == null
-                              ? 'Pernah sinkron'
-                              : formatTanggalPanjang(
-                                  ringkasan!.sinkronTerakhir!,
-                                ),
-                        ),
-                      ],
-                    ),
+                  belum: modeCoba ? const BelumTerkirim() : r.belum,
+                  onTekan: () => kirimData(context, ref),
+                ),
+                if (status.catatan.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  _KartuCatatan(
+                    catatan: status.catatan,
+                    onDibaca: ref.read(layananSinkronProvider).bersihkanCatatan,
                   ),
                 ],
-              ),
+                if (!modeCoba) ...[
+                  const SizedBox(height: 12),
+                  _KartuArah(
+                    kirimTerakhir: r.kirimTerakhir,
+                    ambilTerakhir: status.selesai ?? r.sinkronTerakhir,
+                  ),
+                ],
+                const SizedBox(height: 12),
+                _KartuLipat(hasil: hasil),
+              ],
             ),
+    );
+  }
+}
+
+/// Status, rincian yang belum terkirim, dan satu tombol.
+@visibleForTesting
+class KartuKirim extends StatelessWidget {
+  const KartuKirim({
+    super.key,
+    required this.keadaan,
+    required this.belum,
+    required this.onTekan,
+  });
+
+  final KeadaanKirim keadaan;
+  final BelumTerkirim belum;
+  final VoidCallback onTekan;
+
+  @override
+  Widget build(BuildContext context) {
+    final teks = Theme.of(context).textTheme;
+    final w = Theme.of(context).colorScheme;
+    final k = keadaan;
+    final jalan = k.jenis == JenisKirim.berjalan;
+    const ukuranTombol = Size.fromHeight(56);
+    const gayaTombol = TextStyle(fontSize: 17, fontWeight: FontWeight.w600);
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
+      decoration: BoxDecoration(
+        color: k.warna.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(28),
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 72,
+            height: 72,
+            decoration: BoxDecoration(
+              color: k.warna.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(k.ikon, size: 38, color: k.warna),
           ),
           const SizedBox(height: 16),
-          FilledButton.icon(
-            onPressed: jalan ? null : _sinkron,
-            icon: jalan
-                ? const SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.sync),
-            label: Text(
-              jalan ? (status.kabar ?? 'Sinkron…') : 'Sinkron sekarang',
-              style: const TextStyle(fontSize: 17),
-            ),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size.fromHeight(56),
+          Semantics(
+            liveRegion: true,
+            child: Column(
+              children: [
+                Text(
+                  k.judul,
+                  textAlign: TextAlign.center,
+                  style: teks.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  k.keterangan,
+                  textAlign: TextAlign.center,
+                  style: teks.bodyLarge?.copyWith(color: w.onSurfaceVariant),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 16),
-          if (galat != null)
-            Card(
-              color: warna.errorContainer,
-              child: ListTile(
-                leading: const Icon(Icons.cloud_off),
-                title: const Text('Sinkron gagal'),
-                subtitle: Text(
-                  '${pesanGalatSinkron(galat)}\n\nData di HP aman. Tekan '
-                  'Sinkron sekarang untuk mencoba lagi.',
-                ),
-              ),
-            ),
-          if (status.catatan.isNotEmpty)
-            Card(
-              color: warna.tertiaryContainer,
+          if (belum.total > 0) ...[
+            const SizedBox(height: 20),
+            Material(
+              color: w.surface,
+              borderRadius: BorderRadius.circular(18),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
+                padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Perlu diperhatikan', style: teks.titleSmall),
-                    const SizedBox(height: 4),
-                    for (final c in status.catatan)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4, right: 8),
-                        child: Text('• $c'),
+                    for (final (ikon, label, n) in [
+                      (Icons.how_to_reg_outlined, 'Absen', belum.absensi),
+                      (
+                        Icons.face_retouching_natural,
+                        'Wajah jamaah',
+                        belum.wajah,
                       ),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: ref
-                            .read(layananSinkronProvider)
-                            .bersihkanCatatan,
-                        child: const Text('Sudah dibaca'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          if (hasil != null)
-            Card(
-              color: warna.primaryContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.cloud_done),
-                        const SizedBox(width: 8),
-                        Text(
-                          [
-                            hasil.kirim
-                                ? 'Sinkron berhasil'
-                                : 'Data diperbarui',
-                            if (selesai != null) formatJam(selesai),
-                          ].join(' · '),
-                          style: teks.titleMedium,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Table(
-                      columnWidths: const {0: FlexColumnWidth(2)},
-                      children: [
-                        TableRow(
-                          children: [
-                            const SizedBox(),
-                            if (hasil.kirim)
-                              Text('Terkirim', style: teks.labelMedium),
-                            Text('Diterima', style: teks.labelMedium),
-                          ],
-                        ),
-                        for (final t in _labelTabel.keys)
-                          TableRow(
+                      (Icons.person_outline, 'Data jamaah', belum.jamaah),
+                      (Icons.event_outlined, 'Sesi pengajian', belum.sesi),
+                    ])
+                      if (n > 0)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 9,
+                          ),
+                          child: Row(
                             children: [
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 4,
-                                ),
-                                child: Text(_labelTabel[t]!),
+                              Icon(ikon, size: 22, color: w.onSurfaceVariant),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(label, style: teks.bodyLarge),
                               ),
-                              if (hasil.kirim)
-                                Text('${hasil.terkirim[t] ?? 0}'),
-                              Text('${hasil.diterima[t] ?? 0}'),
+                              Text(
+                                '$n',
+                                style: teks.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
                             ],
                           ),
-                      ],
-                    ),
+                        ),
                   ],
                 ),
               ),
             ),
-          const SizedBox(height: 8),
-          const KartuVersi(),
-          const SizedBox(height: 8),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          ],
+          if (jalan) ...[
+            const SizedBox(height: 24),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(minHeight: 6, color: k.warna),
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (k.tombol != null) ...[
+            const SizedBox(height: 20),
+            if (k.utama)
+              FilledButton.icon(
+                onPressed: onTekan,
+                style: FilledButton.styleFrom(minimumSize: ukuranTombol),
+                icon: Icon(switch (k.jenis) {
+                  JenisKirim.menunggu => Icons.send_rounded,
+                  JenisKirim.kosong => Icons.download_rounded,
+                  _ => Icons.refresh_rounded,
+                }),
+                label: Text(k.tombol!, style: gayaTombol),
+              )
+            else
+              OutlinedButton.icon(
+                onPressed: onTekan,
+                style: OutlinedButton.styleFrom(minimumSize: ukuranTombol),
+                icon: const Icon(Icons.refresh_rounded),
+                label: Text(k.tombol!, style: gayaTombol),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _KartuCatatan extends StatelessWidget {
+  const _KartuCatatan({required this.catatan, required this.onDibaca});
+  final List<String> catatan;
+  final VoidCallback onDibaca;
+
+  @override
+  Widget build(BuildContext context) {
+    final teks = Theme.of(context).textTheme;
+    return Card(
+      margin: EdgeInsets.zero,
+      color: Theme.of(context).colorScheme.tertiaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 8, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Perlu diperhatikan', style: teks.titleSmall),
+            const SizedBox(height: 4),
+            for (final c in catatan)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, right: 8),
+                child: Text('• $c'),
+              ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: onDibaca,
+                child: const Text('Sudah dibaca'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Dua arah data: mana yang harus ditekan, mana yang jalan sendiri.
+class _KartuArah extends StatelessWidget {
+  const _KartuArah({required this.kirimTerakhir, required this.ambilTerakhir});
+  final DateTime? kirimTerakhir;
+  final DateTime? ambilTerakhir;
+
+  @override
+  Widget build(BuildContext context) => Card.filled(
+    margin: EdgeInsets.zero,
+    color: Theme.of(context).colorScheme.surfaceContainerLow,
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          _baris(
+            context,
+            Icons.arrow_upward_rounded,
+            'Kirim ke server',
+            'Tekan tombol',
+            'Absen, wajah, dan jamaah dari HP ini. '
+                '${kirimTerakhir == null ? '' : 'Terakhir ${formatRelatif(kirimTerakhir)}.'}',
+          ),
+          const Divider(height: 28),
+          _baris(
+            context,
+            Icons.arrow_downward_rounded,
+            'Ambil dari server',
+            'Otomatis',
+            'Data dari HP lain, tiap 5 menit kalau ada internet. '
+                '${ambilTerakhir == null ? '' : 'Terakhir ${formatRelatif(ambilTerakhir)}.'}',
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _baris(
+    BuildContext context,
+    IconData ikon,
+    String judul,
+    String cara,
+    String ket,
+  ) {
+    final teks = Theme.of(context).textTheme;
+    final w = Theme.of(context).colorScheme;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        CircleAvatar(
+          radius: 20,
+          backgroundColor: w.secondaryContainer,
+          foregroundColor: w.onSecondaryContainer,
+          child: Icon(ikon, size: 22),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text('Kapan sinkron?', style: teks.titleSmall),
-                  const SizedBox(height: 6),
-                  const Text(
-                    '• Data dari server (jamaah, wajah, absensi dari HP '
-                    'lain, versi app) diunduh otomatis selama aplikasi '
-                    'terbuka dan ada internet: saat dibuka, saat internet '
-                    'tersambung lagi, dan tiap 5 menit.\n'
-                    '• Absen dan data baru dari HP ini tersimpan di HP, dan '
-                    'baru dikirim ke server saat tombol di atas ditekan.\n'
-                    '• Absen tetap bisa tanpa internet.',
-                  ),
-                  const SizedBox(height: 8),
                   Text(
-                    'Satu orang hanya tercatat sekali per tanggal walau '
-                    'di-scan di dua HP; yang dipakai catatan yang lebih dulu '
-                    'sampai di server.',
-                    style: teks.bodySmall,
+                    judul,
+                    style: teks.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: w.surfaceContainerHighest,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(cara, style: teks.labelSmall),
                   ),
                 ],
               ),
-            ),
+              const SizedBox(height: 2),
+              Text(
+                ket.trim(),
+                style: teks.bodyMedium?.copyWith(color: w.onSurfaceVariant),
+              ),
+            ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+const _labelTabel = {
+  'absensi': 'Absen',
+  'wajah': 'Sampel wajah',
+  'jamaah': 'Data jamaah',
+  'sesi': 'Sesi',
+};
+
+/// Hal yang jarang dibutuhkan: rincian angka dan tanya jawab.
+class _KartuLipat extends StatelessWidget {
+  const _KartuLipat({required this.hasil});
+  final HasilSinkron? hasil;
+
+  @override
+  Widget build(BuildContext context) {
+    final teks = Theme.of(context).textTheme;
+    final h = hasil;
+    Widget tanya(String t, String j) => Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            t,
+            style: teks.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 2),
+          Text(j),
+        ],
+      ),
+    );
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          ExpansionTile(
+            shape: const Border(),
+            leading: const Icon(Icons.help_outline),
+            title: const Text('Tanya jawab'),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              tanya(
+                'Kapan harus kirim?',
+                'Setiap selesai pengajian, saat ada internet.',
+              ),
+              tanya(
+                'Kalau tidak ada internet?',
+                'Absen tetap bisa. Datanya aman di HP ini, kirim nanti kalau '
+                    'sudah ada internet.',
+              ),
+              tanya(
+                'Kalau orang yang sama discan di dua HP?',
+                'Tetap tercatat sekali per tanggal. Yang dipakai catatan yang '
+                    'lebih dulu sampai di server.',
+              ),
+            ],
+          ),
+          if (h != null)
+            ExpansionTile(
+              shape: const Border(),
+              leading: const Icon(Icons.receipt_long_outlined),
+              title: Text(
+                h.kirim ? 'Rincian kirim terakhir' : 'Rincian ambil terakhir',
+              ),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              children: [
+                Table(
+                  columnWidths: const {0: FlexColumnWidth(2)},
+                  children: [
+                    TableRow(
+                      children: [
+                        const SizedBox(),
+                        if (h.kirim) Text('Dikirim', style: teks.labelMedium),
+                        Text('Diambil', style: teks.labelMedium),
+                      ],
+                    ),
+                    for (final t in _labelTabel.keys)
+                      TableRow(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Text(_labelTabel[t]!),
+                          ),
+                          if (h.kirim) Text('${h.terkirim[t] ?? 0}'),
+                          Text('${h.diterima[t] ?? 0}'),
+                        ],
+                      ),
+                  ],
+                ),
+              ],
+            ),
         ],
       ),
     );

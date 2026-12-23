@@ -1,7 +1,10 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 
 import '../db/app_database.dart';
 import '../db/jamaah_db.dart';
+import '../format.dart';
 
 // Komponen tampilan yang dipakai halaman Jamaah dan Sesi.
 
@@ -254,9 +257,17 @@ class HeaderTetap extends SliverPersistentHeaderDelegate {
 
 /// Pesan di tengah layar saat daftar kosong.
 class PesanKosong extends StatelessWidget {
-  const PesanKosong({super.key, required this.icon, required this.teks});
+  const PesanKosong({
+    super.key,
+    required this.icon,
+    required this.teks,
+    this.aksi,
+  });
   final IconData icon;
   final String teks;
+
+  /// Tombol di bawah pesan.
+  final Widget? aksi;
 
   @override
   Widget build(BuildContext context) {
@@ -275,8 +286,106 @@ class PesanKosong extends StatelessWidget {
               context,
             ).textTheme.bodyLarge?.copyWith(color: w.outline),
           ),
+          if (aksi != null) ...[const SizedBox(height: 16), aksi!],
         ],
       ),
+    );
+  }
+}
+
+/// Satu pertemuan: tanggal, "1 dari 158", dan garis bagian yang hadir.
+class BarisPertemuan extends StatelessWidget {
+  const BarisPertemuan({
+    super.key,
+    required this.tanggal,
+    required this.hadir,
+    required this.total,
+  });
+  final String tanggal;
+  final int hadir;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final teks = Theme.of(context).textTheme;
+    final w = Theme.of(context).colorScheme;
+    final kini = DateTime.now();
+    final hariIni = tanggal == formatTanggal(kini);
+    final panjang = formatTanggalTeks(tanggal); // "Rabu, 23 Des 2026"
+    final tahun = ' ${kini.year}';
+    // Yang hadir bisa lebih dari jamaah aktif: ada yang sudah dihapus.
+    final bagian = total == 0 ? 0.0 : (hadir / total).clamp(0.0, 1.0);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    panjang.endsWith(tahun)
+                        ? panjang.substring(0, panjang.length - tahun.length)
+                        : panjang,
+                    style: teks.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (hariIni)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: w.primaryContainer,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        'Hari ini',
+                        style: teks.labelSmall?.copyWith(
+                          color: w.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Text.rich(
+              TextSpan(
+                text: '$hadir',
+                style: teks.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                children: [
+                  TextSpan(
+                    text: total == 0 ? ' hadir' : ' dari $total',
+                    style: teks.bodySmall?.copyWith(color: w.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (total > 0) ...[
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              // Sedikit yang hadir tetap terlihat; tidak ada = benar kosong.
+              value: hadir == 0 ? 0 : max(bagian, 0.03),
+              minHeight: 8,
+              color: hariIni ? w.primary : w.primary.withValues(alpha: 0.55),
+              backgroundColor: w.surfaceContainerHighest,
+              semanticsLabel: 'Bagian jamaah yang hadir',
+              semanticsValue: '${(bagian * 100).round()}%',
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

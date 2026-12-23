@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/security/pin.dart';
+import 'kolom_pin.dart';
 
 /// Meminta PIN admin sebelum menampilkan [child].
 /// Salah 5 kali berturut-turut = dikunci 30 detik (tersimpan, lihat
@@ -111,26 +112,15 @@ class _GerbangPinState extends ConsumerState<GerbangPin> {
               const SizedBox(height: 24),
               SizedBox(
                 width: 240,
-                child: TextField(
+                child: KolomPin(
                   controller: _pin,
-                  autofocus: true,
-                  enabled: !_terkunci && !_memeriksa,
-                  obscureText: true,
-                  keyboardType: TextInputType.number,
-                  maxLength: panjangPin,
-                  textAlign: TextAlign.center,
-                  style: teks.headlineSmall?.copyWith(letterSpacing: 12),
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  onChanged: (v) {
-                    if (v.length == panjangPin) _periksa(v);
-                  },
-                  decoration: InputDecoration(
-                    border: const OutlineInputBorder(),
-                    counterText: '',
-                    errorText: _terkunci
-                        ? 'Terlalu banyak salah. Coba lagi dalam $sisa detik'
-                        : _galat,
-                  ),
+                  memeriksa: _memeriksa,
+                  terkunci: _terkunci,
+                  penuh: _periksa,
+                  gaya: teks.headlineSmall?.copyWith(letterSpacing: 12),
+                  galat: _terkunci
+                      ? 'Terlalu banyak salah. Coba lagi dalam $sisa detik'
+                      : _galat,
                 ),
               ),
             ],

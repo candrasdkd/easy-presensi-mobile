@@ -1,3 +1,5 @@
+import 'dart:math' show max;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -12,6 +14,7 @@ import '../laporan/laporan_page.dart';
 import '../pengaturan/pengaturan_page.dart';
 import '../sesi/sesi_page.dart';
 import '../sinkron/penanda_sinkron.dart';
+import '../sinkron/keadaan_kirim.dart';
 import '../sinkron/sinkron_page.dart';
 import '../mode_coba/mode_coba_ui.dart';
 import '../versi/versi_ui.dart';
@@ -63,7 +66,7 @@ class BerandaPage extends ConsumerWidget {
               _KartuOffline(
                 r: r,
                 modeCoba: modeCoba,
-                onSinkron: () => buka(() => const SinkronPage()),
+                onAmbil: () => kirimData(context, ref),
               ),
               const SizedBox(height: 12),
               IntrinsicHeight(
@@ -94,7 +97,11 @@ class BerandaPage extends ConsumerWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              _KartuRiwayat(r: r, onTap: () => buka(laporan)),
+              KartuRiwayat(
+                riwayat: r.riwayat,
+                totalJamaah: r.totalJamaah,
+                onTap: () => buka(laporan),
+              ),
             ],
             const SizedBox(height: 24),
             const _JudulBagian('Menu'),
@@ -128,8 +135,12 @@ class BerandaPage extends ConsumerWidget {
                 _Menu(
                   ikon: Icons.cloud_sync_rounded,
                   warna: const Color(0xFF2563EB),
-                  label: 'Sinkron',
-                  keterangan: 'Upload & unduh data',
+                  label: 'Kirim data',
+                  keterangan: modeCoba || r == null
+                      ? 'Ke server'
+                      : r.belum.total > 0
+                      ? '${r.belum.total} belum dikirim'
+                      : 'Semua terkirim',
                   onTap: () => buka(() => const SinkronPage()),
                 ),
                 _Menu(
@@ -398,14 +409,15 @@ class _PilStatus extends StatefulWidget {
 
 class _PilStatusState extends State<_PilStatus>
     with SingleTickerProviderStateMixin {
-  late final _anim = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1100),
-  );
+  late final AnimationController _anim;
 
   @override
   void initState() {
     super.initState();
+    _anim = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
     if (widget.hidup) _anim.repeat(reverse: true);
   }
 
@@ -498,7 +510,7 @@ class _KartuSinkron extends ConsumerWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    'Mode coba · tidak disinkronkan ke server',
+                    'Mode coba · tidak dikirim ke server',
                     style: teks.bodySmall?.copyWith(color: w.onSurfaceVariant),
                   ),
                 ],
@@ -509,46 +521,40 @@ class _KartuSinkron extends ConsumerWidget {
         ),
       );
     }
-    final p = ref.watch(penandaSinkronProvider);
-    final catatan = ref.watch(statusSinkronProvider).value?.catatan ?? [];
-    final jenis = p?.jenis ?? JenisPenanda.online;
-    final aman = r.belumUpload == 0;
-    final warna = aman ? const Color(0xFF059669) : const Color(0xFFD97706);
-    final ikon = switch (jenis) {
-      JenisPenanda.menyinkron => Icons.sync_rounded,
-      _ when aman => Icons.cloud_done_rounded,
-      JenisPenanda.offline ||
-      JenisPenanda.tanpaInternet => Icons.cloud_off_rounded,
-      _ => Icons.cloud_upload_rounded,
-    };
-    final keterangan = catatan.isNotEmpty
-        ? '${catatan.length} hal perlu diperhatikan · ketuk untuk lihat'
-        : !aman && jenis == JenisPenanda.online
-        ? 'Tekan Sinkron untuk mengirim ke server'
-        : p == null || jenis == JenisPenanda.online
-        ? 'Data server diperbarui ${formatRelatif(r.sinkronTerakhir)}'
-        : '${p.label} · ${p.keterangan}';
+    final status =
+        ref.watch(statusSinkronProvider).value ??
+        ref.read(layananSinkronProvider).status;
+    final k = KeadaanKirim.dari(
+      status,
+      belum: r.belum,
+      terakhir: r.sinkronTerakhir,
+    );
+    final catatan = status.catatan;
+    final jalan = k.jenis == JenisKirim.berjalan;
     return _Kartu(
       onTap: onTap,
       child: Row(
         children: [
-          _IkonBulat(ikon, warna),
+          _IkonBulat(k.ikon, k.warna),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  aman
-                      ? 'Semua data sudah terupload'
-                      : '${r.belumUpload} data belum terupload',
+                  k.judul,
                   style: teks.titleSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  keterangan,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                  catatan.isNotEmpty
+                      ? '${catatan.length} hal perlu diperhatikan · ketuk '
+                            'untuk lihat'
+                      : switch (k.jenis) {
+                          JenisKirim.menunggu => r.belum.teks,
+                          JenisKirim.gagal => 'Ketuk untuk lihat sebabnya',
+                          _ => k.keterangan,
+                        },
                   style: teks.bodySmall?.copyWith(
                     color: catatan.isNotEmpty
                         ? const Color(0xFFB45309)
@@ -558,16 +564,20 @@ class _KartuSinkron extends ConsumerWidget {
               ],
             ),
           ),
-          if (aman || jenis == JenisPenanda.menyinkron)
-            Icon(Icons.chevron_right, color: w.outline)
+          const SizedBox(width: 8),
+          if (jalan)
+            const SizedBox.square(
+              dimension: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          else if (k.jenis == JenisKirim.menunggu ||
+              k.jenis == JenisKirim.kosong)
+            FilledButton(
+              onPressed: () => kirimData(context, ref),
+              child: Text(k.jenis == JenisKirim.menunggu ? 'Kirim' : 'Ambil'),
+            )
           else
-            FilledButton.tonal(
-              onPressed: onTap,
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-              ),
-              child: const Text('Sinkron'),
-            ),
+            Icon(Icons.chevron_right, color: w.outline),
         ],
       ),
     );
@@ -581,11 +591,11 @@ class _KartuOffline extends StatefulWidget {
   const _KartuOffline({
     required this.r,
     required this.modeCoba,
-    required this.onSinkron,
+    required this.onAmbil,
   });
   final RingkasanBeranda r;
   final bool modeCoba;
-  final VoidCallback onSinkron;
+  final VoidCallback onAmbil;
 
   @override
   State<_KartuOffline> createState() => _KartuOfflineState();
@@ -628,16 +638,16 @@ class _KartuOfflineState extends State<_KartuOffline> {
             ? '${r.totalJamaah} jamaah · ${r.jamaahBerwajah} berwajah tersimpan di HP'
             : modeCoba
             ? 'Belum ada. Tambah jamaah & daftarkan wajah di menu Jamaah'
-            : 'Belum ada. Sinkron dulu selagi ada internet',
+            : 'Belum ada. Ambil dulu selagi ada internet',
       ),
       if (!modeCoba)
         (
           baru,
           false,
-          'Sinkron hari ini',
+          'Data terbaru',
           baru
-              ? 'Data terbaru sudah masuk (${formatRelatif(terakhir)})'
-              : 'Sinkron sebelum berangkat supaya wajah yang baru didaftarkan ikut',
+              ? 'Diambil ${formatRelatif(terakhir)}'
+              : 'Ambil sebelum berangkat supaya wajah yang baru didaftarkan ikut',
         ),
       (
         true,
@@ -645,7 +655,7 @@ class _KartuOfflineState extends State<_KartuOffline> {
         'Absen tanpa internet',
         modeCoba
             ? 'Semua tersimpan di HP ini'
-            : 'Tersimpan di HP, kirim lewat Sinkron saat ada internet',
+            : 'Tersimpan di HP, kirim nanti saat ada internet',
       ),
     ];
 
@@ -733,9 +743,13 @@ class _KartuOfflineState extends State<_KartuOffline> {
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
-                  onPressed: widget.onSinkron,
+                  onPressed: widget.onAmbil,
                   icon: const Icon(Icons.cloud_download_rounded),
-                  label: const Text('Sinkron sekarang'),
+                  label: Text(
+                    r.belum.total > 0
+                        ? 'Kirim & ambil data'
+                        : 'Ambil data terbaru',
+                  ),
                 ),
               ),
             ],
@@ -814,24 +828,36 @@ class _KartuAngka extends StatelessWidget {
 
 // ---------------------------------------------------------------- Riwayat
 
-class _KartuRiwayat extends StatelessWidget {
-  const _KartuRiwayat({required this.r, required this.onTap});
-  final RingkasanBeranda r;
+/// Jumlah hadir beberapa pertemuan terakhir. Bentuknya mengikuti banyaknya
+/// data: grafik batang baru terbaca mulai [_minimalGrafik] pertemuan; di
+/// bawah itu dipakai daftar supaya kartunya tidak terlihat kosong.
+@visibleForTesting
+class KartuRiwayat extends StatelessWidget {
+  const KartuRiwayat({
+    super.key,
+    required this.riwayat,
+    required this.totalJamaah,
+    required this.onTap,
+  });
+
+  /// (tanggal, hadir), lama → baru.
+  final List<(String, int)> riwayat;
+  final int totalJamaah;
   final VoidCallback onTap;
+
+  static const _minimalGrafik = 4;
 
   @override
   Widget build(BuildContext context) {
     final teks = Theme.of(context).textTheme;
     final w = Theme.of(context).colorScheme;
-    final data = r.riwayat;
-    final maks = data.fold(1, (a, e) => e.$2 > a ? e.$2 : a);
-    final rata = data.isEmpty
-        ? 0.0
-        : data.fold(0, (a, e) => a + e.$2) / data.length;
-    final hariIni = formatTanggal(DateTime.now());
+    final n = riwayat.length;
+    final rata = n == 0 ? 0.0 : riwayat.fold(0, (a, e) => a + e.$2) / n;
+    final teksRata = formatRata(rata);
 
     return _Kartu(
-      onTap: onTap,
+      // Laporan masih kosong kalau belum ada pertemuan.
+      onTap: n == 0 ? null : onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -848,10 +874,11 @@ class _KartuRiwayat extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      data.isEmpty
-                          ? 'Belum ada pertemuan'
-                          : 'Rata-rata ${rata.toStringAsFixed(rata % 1 == 0 ? 0 : 1)} '
-                                'orang per pertemuan',
+                      switch (n) {
+                        0 => 'Belum ada pertemuan',
+                        1 => 'Baru 1 pertemuan',
+                        _ => 'Rata-rata $teksRata orang per pertemuan',
+                      },
                       style: teks.bodySmall?.copyWith(
                         color: w.onSurfaceVariant,
                       ),
@@ -859,83 +886,135 @@ class _KartuRiwayat extends StatelessWidget {
                   ],
                 ),
               ),
-              Text(
-                'Laporan',
-                style: teks.labelLarge?.copyWith(color: w.primary),
-              ),
-              Icon(Icons.chevron_right, color: w.primary, size: 20),
+              if (n > 0) ...[
+                Text(
+                  'Laporan',
+                  style: teks.labelLarge?.copyWith(color: w.primary),
+                ),
+                Icon(Icons.chevron_right, color: w.primary, size: 20),
+              ],
             ],
           ),
           const SizedBox(height: 16),
-          if (data.isEmpty)
-            Container(
-              height: 90,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: w.surfaceContainerHighest.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: Text(
-                'Grafik muncul setelah pertemuan pertama',
-                style: teks.bodySmall?.copyWith(color: w.onSurfaceVariant),
-              ),
-            )
+          if (n == 0)
+            const _RiwayatKosong()
+          else if (n < _minimalGrafik)
+            for (final (i, (tgl, hadir)) in riwayat.reversed.indexed) ...[
+              if (i > 0) const SizedBox(height: 16),
+              BarisPertemuan(tanggal: tgl, hadir: hadir, total: totalJamaah),
+            ]
           else
-            SizedBox(
-              height: 116,
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
+            _GrafikRiwayat(riwayat),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bayangan grafik, supaya terlihat apa yang nanti muncul di sini.
+class _RiwayatKosong extends StatelessWidget {
+  const _RiwayatKosong();
+
+  @override
+  Widget build(BuildContext context) {
+    final w = Theme.of(context).colorScheme;
+    return Column(
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            for (final t in const [22.0, 34.0, 28.0, 44.0, 38.0, 54.0])
+              Expanded(
+                child: Center(
+                  heightFactor: 1,
+                  child: Container(
+                    width: 32,
+                    height: t,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(8),
+                      color: w.surfaceContainerHighest,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        Divider(height: 1, color: w.outlineVariant),
+        const SizedBox(height: 12),
+        Text(
+          'Setelah sesi pertama dibuka, jumlah yang hadir di tiap pertemuan '
+          'tampil di sini.',
+          textAlign: TextAlign.center,
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: w.onSurfaceVariant),
+        ),
+      ],
+    );
+  }
+}
+
+class _GrafikRiwayat extends StatelessWidget {
+  const _GrafikRiwayat(this.data);
+  final List<(String, int)> data;
+
+  @override
+  Widget build(BuildContext context) {
+    final teks = Theme.of(context).textTheme;
+    final w = Theme.of(context).colorScheme;
+    // Paling kecil 5, supaya 1 orang hadir tidak tampil setinggi penuh.
+    final maks = data.fold(5, (a, e) => max(a, e.$2));
+    final hariIni = formatTanggal(DateTime.now());
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        for (final (tgl, hadir) in data)
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (final (tgl, hadir) in data)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            Text(
-                              '$hadir',
-                              style: teks.labelMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            TweenAnimationBuilder<double>(
-                              tween: Tween(end: hadir / maks),
-                              duration: const Duration(milliseconds: 600),
-                              curve: Curves.easeOutCubic,
-                              builder: (_, v, _) => Container(
-                                width: 32,
-                                height: 6 + 60 * v,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(8),
-                                  color: tgl == hariIni
-                                      ? w.primary
-                                      : w.primary.withValues(alpha: 0.35),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              _tglPendek(tgl),
-                              style: teks.labelSmall?.copyWith(
-                                color: tgl == hariIni
-                                    ? w.primary
-                                    : w.onSurfaceVariant,
-                                fontWeight: tgl == hariIni
-                                    ? FontWeight.w700
-                                    : null,
-                              ),
-                            ),
-                          ],
-                        ),
+                  Text(
+                    '$hadir',
+                    style: teks.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(end: hadir / maks),
+                    duration: const Duration(milliseconds: 600),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, v, _) => Container(
+                      width: 32,
+                      height: 6 + 60 * v,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        color: tgl == hariIni
+                            ? w.primary
+                            : w.primary.withValues(alpha: 0.35),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 6),
+                  // Mengecil di layar sempit atau huruf besar, tidak terlipat.
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _tglPendek(tgl),
+                      maxLines: 1,
+                      style: teks.labelSmall?.copyWith(
+                        color: tgl == hariIni ? w.primary : w.onSurfaceVariant,
+                        fontWeight: tgl == hariIni ? FontWeight.w700 : null,
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

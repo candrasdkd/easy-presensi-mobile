@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/providers.dart';
 import '../../core/security/pin.dart';
+import 'kolom_pin.dart';
 
 /// Dialog PIN admin untuk aksi penting (tutup sesi, keluar mode scan).
 /// True = PIN benar.
@@ -101,29 +102,16 @@ class _DialogPinState extends ConsumerState<_DialogPin> {
             Text(widget.keterangan!, textAlign: TextAlign.center),
             const SizedBox(height: 16),
           ],
-          TextField(
+          KolomPin(
             controller: _pin,
-            autofocus: true,
-            obscureText: true,
-            enabled: !_memeriksa && !_terkunci,
-            keyboardType: TextInputType.number,
-            maxLength: panjangPin,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 24, letterSpacing: 12),
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            onChanged: (v) {
-              if (v.length == panjangPin) _periksa(v);
-            },
-            decoration: InputDecoration(
-              labelText: 'PIN admin',
-              counterText: '',
-              errorText: _terkunci
-                  ? 'Terlalu banyak salah. Coba lagi dalam '
-                        '${_kunciSampai!.difference(DateTime.now()).inSeconds + 1} detik'
-                  : _galat,
-              errorMaxLines: 2,
-              border: const OutlineInputBorder(),
-            ),
+            memeriksa: _memeriksa,
+            terkunci: _terkunci,
+            penuh: _periksa,
+            label: 'PIN admin',
+            galat: _terkunci
+                ? 'Terlalu banyak salah. Coba lagi dalam '
+                      '${_kunciSampai!.difference(DateTime.now()).inSeconds + 1} detik'
+                : _galat,
           ),
         ],
       ),

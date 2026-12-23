@@ -47,6 +47,28 @@ class _Uji {
 }
 
 void main() {
+  test('galat kirim bertahan setelah unduhan otomatis berhasil', () {
+    fakeAsync((f) {
+      final u = _Uji(f)..mulaiOnline(f);
+      u.gagal = 'ditolak';
+      u.layanan.sinkron().ignore();
+      f.flushMicrotasks();
+      expect(u.layanan.status.galatKirim, 'ditolak');
+
+      u.gagal = null;
+      f.elapse(const Duration(minutes: 1));
+      expect(u.mode.last, isFalse, reason: 'unduhan otomatis');
+      expect(u.layanan.status.galat, isNull);
+      expect(u.layanan.status.galatKirim, 'ditolak');
+
+      u.layanan.sinkron().ignore();
+      f.flushMicrotasks();
+      expect(u.layanan.status.galatKirim, isNull);
+      u.layanan.tutup();
+      f.flushMicrotasks();
+    });
+  });
+
   test('sinkron saat dibuka kalau ada jaringan, dan saat jaringan menyala', () {
     fakeAsync((f) {
       final u = _Uji(f);
@@ -93,6 +115,11 @@ void main() {
       final b = u.layanan.sinkron();
       f.elapse(const Duration(minutes: 1));
       expect(u.jalan, 1);
+      expect(
+        u.layanan.status.kirim,
+        isTrue,
+        reason: 'tombol langsung terlihat bekerja',
+      );
 
       final unduh = u.tahan!;
       u.tahan = Completer();
@@ -245,10 +272,10 @@ void main() {
         selesai: jam.subtract(const Duration(minutes: 3)),
       );
       expect(p(s).keterangan, 'Diperbarui 3 menit lalu');
-      expect(p(s, belum: 2).keterangan, '2 data belum dikirim · ketuk Sinkron');
+      expect(p(s, belum: 2).keterangan, '2 data belum dikirim');
       expect(
         Penanda.dari(const StatusSinkron(), belum: 0).keterangan,
-        'Belum pernah sinkron',
+        'Belum ada data dari server',
       );
     });
   });

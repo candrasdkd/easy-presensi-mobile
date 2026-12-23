@@ -2,6 +2,7 @@ package id.pengajian.absensi_pengajian
 
 import android.app.Activity
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.WindowManager
@@ -19,6 +20,7 @@ import java.util.concurrent.Executors
 class MainActivity : FlutterActivity() {
     private var hasilTertunda: MethodChannel.Result? = null
     private val latar = Executors.newSingleThreadExecutor()
+    private var suara: SuaraAbsen? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -37,6 +39,14 @@ class MainActivity : FlutterActivity() {
                 } else {
                     result.notImplemented()
                 }
+            }
+        // Tombol volume mengatur besar nada absen, bukan nada dering.
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "absensi/suara")
+            .setMethodCallHandler { call, result ->
+                val s = suara ?: SuaraAbsen(this).also { suara = it }
+                if (call.method == "putar") s.putar(call.arguments as String)
+                result.success(null)
             }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "absensi/berkas")
             .setMethodCallHandler { call, result ->
@@ -75,6 +85,12 @@ class MainActivity : FlutterActivity() {
                 }
                 startActivityForResult(intent, KODE_PILIH)
             }
+    }
+
+    override fun onDestroy() {
+        suara?.lepas()
+        suara = null
+        super.onDestroy()
     }
 
     @Deprecated("Cukup untuk satu pemilih file")
